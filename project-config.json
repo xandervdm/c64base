@@ -1,0 +1,17 @@
+{
+    "name": "c64base",
+    "description": "C64 BASE - dBASE III / Q&A style database in 80x25 (Oscar64 C++)",
+    "toolkit": "oscar64",
+    "machine": "c64",
+    "sources": [
+        "src/main.cpp"
+    ],
+    "build": "debug",
+    "definitions": [],
+    "includes": [
+        "lib",
+        "src"
+    ],
+    "args": [],
+    "compilerFlags": "-O2"
+}

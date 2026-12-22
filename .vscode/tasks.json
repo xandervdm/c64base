@@ -1,0 +1,25 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            // VS64 only sees changes to src/main.cpp: the overlays and the
+            // libraries come in through #pragma compile, which it can't track.
+            // Removing the program makes every F5 build everything (a few seconds).
+            "label": "force rebuild",
+            "type": "shell",
+            "command": "rm -f build/c64base.prg",
+            "options": { "cwd": "${workspaceFolder}" },
+            "presentation": { "reveal": "never" }
+        },
+        {
+            "type": "vs64",
+            "action": "build",
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "label": "build project",
+            "dependsOn": "force rebuild"
+        }
+    ]
+}

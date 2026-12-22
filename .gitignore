@@ -1,0 +1,15 @@
+build/
+_to_delete/
+__pycache__/
+.DS_Store
+*~
+
+# VS64 writes these; the paths are your own
+.vscode/c_cpp_properties.json
+.vscode/settings.json
+
+# only the sample tables, not your own test data
+data/*
+!data/customer.dbf
+!data/customer.fmt
+!data/collect.dbf

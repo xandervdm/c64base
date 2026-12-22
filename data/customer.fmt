@@ -1,0 +1,23 @@
+* Form for customer.dbf (C64 BASE)
+@ 2,2 TO 20,77 DOUBLE
+@ 9,4 TO 13,40
+@ 9,44 TO 13,66
+@ 3,32 SAY "CUSTOMER CARD"
+@ 5,6 SAY "Name"
+@ 7,6 SAY "Company"
+@ 10,6 SAY "City"
+@ 10,46 SAY "Balance"
+@ 11,6 SAY "Country"
+@ 11,46 SAY "Since"
+@ 12,6 SAY "Phone"
+@ 12,46 SAY "Active?"
+@ 16,6 SAY "RETURN edits, F2 adds a customer, F8 F changes this form"
+@ 5,16 GET FIRSTNAME
+@ 5,30 GET LASTNAME
+@ 7,16 GET COMPANY
+@ 10,16 GET CITY
+@ 11,16 GET COUNTRY
+@ 12,16 GET PHONE
+@ 10,56 GET BALANCE
+@ 11,56 GET SINCE
+@ 12,56 GET ACTIVE
