@@ -40,7 +40,14 @@ number can be 8 to 11.
 
 ### From a disk or a disk image
 
-Use the file `c64base.d64`. **Make a copy first and work with the copy**, because the
+There are two disk images with the same program:
+
+| | |
+|---|---|
+| `c64base.d64` | for a 1541 or 1571, 170 KB |
+| `c64base.d81` | for a 1581, 800 KB. It also has `BIG.DBF`, a table of 5,000 invented people to try |
+
+In an emulator, take the `.d81` if you are going to have big tables. **Make a copy first and work with the copy**, because the
 program writes to the disk. Then type:
 
     LOAD"C64BASE",8
@@ -48,7 +55,9 @@ program writes to the disk. Then type:
 
 ### From an SD card
 
-Copy everything in the `sdcard` folder into one folder on the card, and load `C64BASE.PRG`.
+Copy everything in the `sdcard` folder into one folder on the card, and load `C64BASE.PRG`. For
+tables of more than a few hundred records, a disk image on the card is the better choice: see
+[Saving](#6-saving).
 
 ### The files
 
@@ -210,6 +219,12 @@ The program takes care that a full disk or an error can't destroy your table:
   an order that keeps the table readable all the time.
 - Everywhere else, and when packing, it writes a complete new file first and deletes the
   old one only when that has worked. So there must be room for a second copy.
+
+**So keep big tables on a disk or in a disk image**, preferably a `.d81`, and not as a loose file on
+an SD card or in a folder of an emulator. With 5,000 records in VICE, saving one changed record
+takes 1 to 11 seconds on a `.d81`, and half a minute in a folder. A real drive is slower.
+
+The message tells you which way it was done: "changes written in place" is the quick one.
 
 If the message line says that there is no room for more changes, save, then carry on.
 
@@ -531,6 +546,7 @@ press **F5** for the first time:
 
 Also good to know:
 
+- Big tables save much faster in a disk image than as a loose file: see [Saving](#6-saving).
 - Until you save, new records come last, even in index order, and Find doesn't see new values.
 - There is only room for a limited number of changes. The program says when it is time to save.
 
@@ -612,3 +628,5 @@ Not possible in this version: memo fields, printed reports and labels, and linki
 ---
 
 C64 BASE is free software: see the files `LICENSE` and `THIRD-PARTY.md`.
+
+Made by Xander with the help of Claude (Anthropic).

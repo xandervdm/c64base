@@ -87,6 +87,14 @@ two addresses in `tools/checkcalls.py`.
 
 ## Data safety
 
+- Separate the numbers in block commands with spaces ("U1:4 0 18 0"): VICE's virtual drives refuse
+  commas. Look for a 1581 directory before a 1541 one: a big file can have a block at 18/0 of a 1581.
+- All table and index data goes through `serial_read()`/`serial_write()` (KERNAL ACPTR/CIOUT): don't
+  use `krnio_read()`/`krnio_write()`, which are far slower and would take resident memory.
+- Assembler must not change a function's parameters or locals (warning 2024): copy them to
+  `__addr`, `__accu`, `__tmp` first.
+- VS64 can empty `build/`: keep nothing there that the build doesn't make. A disk image with tables
+  for testing is `data/tables.d81` (not in git).
 - Save in place patches only changed records through U1/U2 block commands, with
   the record count last. Where that isn't possible it writes DBFSAVE.TMP and
   renames it. Never write over a table or form directly.
@@ -153,7 +161,7 @@ can name it after another overlay's function at that address.
 `APP_VERSION` in `src/app.h`, shown on the start screen and at the dot prompt
 with the build date.
 
-`./build.sh release` packs `build/c64base-VERSION.zip`: disk image, files for an SD
+`./build.sh release` packs `build/c64base-VERSION.zip`: a `.d64`, a `.d81` (with `big.dbf`), files for an SD
 card, manual and licences. It uses fresh sample tables, never the ones in `data/`,
 which the author changes while testing.
 

@@ -28,7 +28,7 @@ another layout, and the other glyphs were added: this is an altered version.
 
 ## Ready-to-run files: Oscar64 (GNU GPL version 3)
 
-The program files (`.prg`, and the `.d64` and `.zip` made from them) are built
+The program files (`.prg`, and the `.d64`, `.d81` and `.zip` made from them) are built
 with [Oscar64](https://github.com/drmortalwombat/oscar64), which copies parts of
 its runtime library into them. Oscar64 is under the GNU GPL version 3 and we
 know of no exception for that library, so the ready-to-run files are distributed

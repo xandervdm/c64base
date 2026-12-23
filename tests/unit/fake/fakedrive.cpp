@@ -226,7 +226,7 @@ static bool match(const char* pat, const char* name) {
 static char cmd[64];
 static char nums[4];
 
-// The numbers in "U1:4,0,18,1" and "B-P:4,20", into nums[]
+// The numbers in "U1:4 0 18 1" and "B-P:4 20", into nums[]
 // (Written this way because a function that returned them one by one, reading on through
 // a pointer, made this version of Oscar64 stop with an assertion.)
 __noinline static void numbers(void) {
@@ -234,7 +234,7 @@ __noinline static void numbers(void) {
     for (char i = 0; i < 4; i++) nums[i] = 0;
     for (char i = 4; cmd[i]; i++) {
         char c = cmd[i];
-        if (c == ',') k++;
+        if (c == ' ') k++;
         else if (k < 4) nums[k] = nums[k] * 10 + (c - '0');
     }
 }

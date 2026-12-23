@@ -114,7 +114,7 @@ def test_1541(): day_in_the_life('1541')
 def test_every_part():
     """Every overlay once, on the real screen"""
     with Run() as r:
-        r.type('{F3}'); r.shows('Page 1 of')
+        r.says('Index saved as people.64x'); r.type('{F3}'); r.shows('Page 1 of')
         r.type('{F3}{F7}'); r.shows('Search')
         r.type('{DOWN}Taupo{SRET}'); r.says('4 ')
         r.type('{F8}X{CLR}taupo{RET}')
@@ -193,6 +193,25 @@ def test_big():
         assert len(t.rows) == 5000 and sum(a != b for a, b in zip(t.raw, want.raw)) == 1 and t.deleted == want.deleted
         check_index(f['big.64x'], t, 0)
         assert not any(n.startswith('dbfix') for n in f), sorted(f)
+
+
+def test_in_place():
+    """On a disk only the changed blocks are written, also in a big table, with VICE's quick
+    drives, and when a block at 18/0 of a 1581 disk looks like the directory of a 1541"""
+    big = open('build/samples/big.dbf', 'rb').read()
+    want = Table(big)
+
+    def look(image):
+        with open(image, 'rb') as f:
+            f.seek(17 * 40 * 256); assert f.read(2) == b'\x12\x01'     # (a part of big.dbf)
+    with Run('d81', extra={'big.dbf': big}, spoil=look) as r:
+        r.type('{F8}OT{CLR}big.dbf{RET}'); r.shows('Rec 1/5000')
+        r.type('{RET}{CLR}Aaaa Test{SRET}'); r.type('{F6}{RET}', 300); r.says('(changes written in place)')
+        r.type('{CLR}'); r.shows('Rec 5000/5000'); r.type('{RET}{CLR}Zzzz Test{SRET}')
+        r.type('{F2}New One{SRET}'); r.type('{F6}{RET}', 300); r.says('Saved, 5001 records (changes written in place)')
+        t = Table(r.files()['big.dbf'])
+        assert len(t.rows) == 5001 and [t.rows[i][0] for i in (0, 4999, 5000)] == ['Aaaa Test', 'Zzzz Test', 'New One'], t.rows[-2:]
+        assert t.rows[1:4999] == want.rows[1:4999]
 
 
 def check_index(d, t, fld):

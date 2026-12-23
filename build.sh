@@ -70,6 +70,7 @@ v, parts = sys.argv[1], sys.argv[2:]
 top = 'c64base-%s/' % v
 with zipfile.ZipFile('build/c64base-%s.zip' % v, 'w', zipfile.ZIP_DEFLATED) as z:
     z.write('build/c64base.d64', top + 'c64base.d64')
+    z.write('build/c64base.d81', top + 'c64base.d81')
     for p in ['c64base'] + parts:
         z.write('build/%s.prg' % p, top + 'sdcard/%s.prg' % p)
     for s in ('customer.dbf', 'customer.fmt', 'collect.dbf', 'games.dbf'):

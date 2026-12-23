@@ -171,6 +171,12 @@ flowchart TD
     F -->|"no, or the old one<br>can't be read"| H["Delete the new file:<br>the old one is untouched"]
 ```
 
+The first way uses the drive's block commands. The file is a chain of blocks, each with 254 bytes
+of the file and the place of the next one: `blk_goto()` follows it to the block wanted, and
+`blk_patch()` changes the bytes there. The second is for drives without such blocks, like an SD
+card or a folder in VICE. There a table is written completely for a single change, so all of it
+goes through `serial_read()` and `serial_write()`, which are as short as possible.
+
 Either way, there is a readable table on the disk at every moment, apart from the short step
 between deleting and renaming, when the data is in `DBFSAVE.TMP`. Then the index is written.
 

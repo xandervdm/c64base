@@ -500,7 +500,7 @@ static byte ob_n = 0;
 // Text for the file is collected in ob and written in pieces: writing single characters
 // would be very slow.
 static void ob_flush() {
-    if (ob_n) krnio_write(LFN_FILE, ob, ob_n);
+    if (ob_n) Dbf::serial_write(LFN_FILE, ob, ob_n);
     ob_n = 0;
 }
 
@@ -554,7 +554,7 @@ static void dos_cmd(byte dev, const char* cmd) {
     if (dev == table.device()) { table.dos_command(cmd); return; }
     krnio_setnam("");
     if (!krnio_open(LFN_CMD_OTHER, dev, 15)) return;
-    krnio_write(LFN_CMD_OTHER, cmd, (int)strlen(cmd));
+    Dbf::serial_write(LFN_CMD_OTHER, cmd, (int)strlen(cmd));
     krnio_close(LFN_CMD_OTHER);
 }
 

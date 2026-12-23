@@ -72,7 +72,7 @@ static bool idx_create_index(Table& t, const char* name, byte fld, word entries)
     h.key_len = DBF_KEY_LEN;
     h.version = INDEX_VERSION;
     h.entries = entries;
-    krnio_write(DBF_LFN_WRITE, (const char*)&h, sizeof(h));
+    serial_write(DBF_LFN_WRITE, (const char*)&h, sizeof(h));
     return true;
 }
 

@@ -241,7 +241,7 @@ byte Table::drive_status(char* msg, byte maxlen) {
 
 // Send a command and read the drive's answer.
 byte Table::command_on(byte lfn, const char* cmd) {
-    krnio_write(lfn, cmd, (int)strlen(cmd));
+    serial_write(lfn, cmd, (int)strlen(cmd));
     return read_status_on(lfn);
 }
 
@@ -446,42 +446,52 @@ void Table::close() {
 // byte at $90; returns how many are missing.
 __noinline static word take_bytes(char* dst, word left) {
     return __asm {
-        lda dst                 // count in the compiler's work registers: changing dst and
-        sta __addr                // left themselves is undefined
+        lda dst                 // (in the compiler's work registers: changing dst and left
+        sta __addr              // themselves is undefined)
         lda dst + 1
         sta __addr + 1
+        ldy #0
+        ldx left + 1
         lda left
         sta __accu
-        lda left + 1
-        sta __accu + 1
+        beq even                // the high byte counts the parts of 256 still to begin,
+        inx                     // so that both can simply count down to 0
+    even:
+        stx __accu + 1
     next:
-        jsr $ffa5               // ACPTR: a byte from the serial bus
+        jsr $ffa5               // ACPTR: a byte from the serial bus (leaves Y alone)
         ldx $90
-        beq good
-        cpx #$40                // the last byte of the file?
-        bne end                 // no, an error: the byte is not good
-    good:
-        ldy __addr + 1
+        bne special
+        ldx __addr + 1
         beq count
-        ldy #0
         sta (__addr), y
-        inc __addr
+        iny
         bne count
         inc __addr + 1
     count:
-        lda __accu
-        bne low
-        dec __accu + 1
-    low:
         dec __accu
-        lda $90
-        bne end
-        lda __accu
-        ora __accu + 1
         bne next
-    end:                        // the result is what is left in __accu
+        dec __accu + 1
+        bne next
+        beq end
+    special:
+        cpx #$40                // the last byte of the file?
+        bne end                 // no, an error: the byte is not good
+        ldx __addr + 1
+        beq last
+        sta (__addr), y
+    last:
+        dec __accu
+        bne end
+        dec __accu + 1
+    end:                        // the result is what is left, in accu
+        lda __accu
+        beq done
+        dec __accu + 1
+    done:
     };
 }
+
 #endif
 
 // Read up to n bytes from the open file lfn; returns how many there were. Without dst
@@ -509,6 +519,54 @@ word serial_read(byte lfn, char* dst, word n) {
     return n - left;
 }
 
+// Write n bytes to the open file lfn. Like krnio_write(), but several times as fast with a
+// quick drive: straight to the serial bus routine. Returns n, or 0 if the file isn't open.
+__noinline int serial_write(byte lfn, const char* src, int n) {
+#ifdef DBF_PLAIN_READ
+    return krnio_write(lfn, src, n) == n ? n : 0;
+#else
+    return __asm {
+        ldx lfn
+        jsr $ffc9               // CHKOUT
+        lda #0
+        sta __accu
+        sta __accu + 1
+        bcs end
+        lda src
+        sta __addr
+        lda src + 1
+        sta __addr + 1
+        ldy #0
+        ldx n + 1               // count down like take_bytes(), in __tmp and X
+        lda n
+        sta __tmp
+        beq even
+        inx
+    even:
+        txa
+        beq sent                // n is 0
+    next:
+        lda (__addr), y
+        jsr $ffa8               // CIOUT: a byte to the serial bus (leaves X and Y alone)
+        iny
+        bne count
+        inc __addr + 1
+    count:
+        dec __tmp
+        bne next
+        dex
+        bne next
+    sent:
+        jsr $ffcc               // CLRCHN
+        lda n
+        sta __accu
+        lda n + 1
+        sta __accu + 1
+    end:
+    };
+#endif
+}
+
 // Ask the drive to go to a place in the file. False if it doesn't know how.
 bool Table::try_position(Reader& r, unsigned long pos) {
     // "P" + channel (secondary address) + 32 bit little endian byte offset.
@@ -518,7 +576,7 @@ bool Table::try_position(Reader& r, unsigned long pos) {
     cmd[0] = 'P';
     cmd[1] = r.ch;
     *(unsigned long*)(cmd + 2) = pos;
-    if (krnio_write(DBF_LFN_CMD, cmd, 6) != 6)
+    if (serial_write(DBF_LFN_CMD, cmd, 6) != 6)
         return false;
     if (drive_status(nullptr, 0) != 0)
         return false;
@@ -881,30 +939,47 @@ Error Table::write_file(byte lfn, bool pack) {
             rec_buf[7] = 0;
             first = false;
         }
-        krnio_write(lfn, rec_buf, chunk);
+        serial_write(lfn, rec_buf, chunk);
         left -= chunk;
     }
+    if (read_failed) return ERR_FILE;
     cur_rec = NO_RECORD;          // rec_buf was used as a transfer buffer
 
-    // 2. Records. Unchanged records come from the file in order (or the RAM copy).
+    // 2. Records: the RAM copy, or the unchanged ones from the file in order. As many as
+    // fit in rec_buf at a time: changing between reading and writing takes a while.
     if (!in_cache && disk_count && seek(hdr.header_bytes) != OK) return ERR_FILE;
-    for (word r = 0; r < total; r++) {
-        if (in_cache) {
-            memcpy(rec_buf, work_buf + r * rb, rb);
-        } else {
-            if (r < disk_count) read_bytes(rec_buf, rb);     // keeps the stream in step
-            int s = find_slot(r);
-            if (s >= 0) memcpy(rec_buf, slot_data((word)s), rb);
+    word per = DBF_MAX_RECORD / rb;
+    word change = in_cache ? 0xFFFF : next_change(0xFFFF);
+    for (word r = 0; r < total;) {
+        word k = total - r;
+        if (k > per) k = per;
+        if (!in_cache && r < disk_count) {
+            word d = disk_count - r;
+            read_bytes(rec_buf, (d < k ? d : k) * rb);       // also the changed ones
+            if (read_failed) return ERR_FILE;
         }
-        if (read_failed) return ERR_FILE;
-        if (pack && rec_buf[0] == '*') continue;
-        krnio_write(lfn, rec_buf, rb);
+        const char* at = rec_buf;
+        char* to = rec_buf;
+        for (; k; k--) {
+            const char* src = at;
+            if (in_cache || r >= disk_count || r == change) {
+                src = record_source(r);
+                if (r == change) change = next_change(r);
+            }
+            if (!pack || src[0] != '*') {
+                if (src != to) memcpy(to, src, rb);
+                to += rb;
+            }
+            at += rb;
+            r++;
+        }
+        serial_write(lfn, rec_buf, (int)(to - rec_buf));
     }
     cur_rec = NO_RECORD;
 
     // 3. dBASE end-of-file marker
     char eof = 0x1A;
-    krnio_write(lfn, &eof, 1);
+    serial_write(lfn, &eof, 1);
 
     return OK;
 }
@@ -913,11 +988,12 @@ Error Table::write_file(byte lfn, bool pack) {
 //
 // The file's blocks are reached with the drive's block commands through a
 // buffer channel ("#", secondary address 4 on DBF_LFN_WRITE):
-//   U1:4,0,t,s   read block t/s into the buffer
-//   B-P:4,n      set the buffer pointer
-//   U2:4,0,t,s   write the buffer back to block t/s
+//   U1:4 0 t s   read block t/s into the buffer
+//   B-P:4 n      set the buffer pointer
+//   U2:4 0 t s   write the buffer back to block t/s
 // Each block holds a 2 byte link (next track/sector, or 0 and the index of the
-// last used byte) and 254 bytes of the file.
+// last used byte) and 254 bytes of the file. (With spaces: VICE's virtual drives don't
+// take commas here, as real drives do.)
 
 static const byte BLK_SA = 4;
 
@@ -940,14 +1016,14 @@ bool Table::blk_command(const char* op, byte a, byte b, bool two) {
     strcpy(cmd, op);
     char* p = cmd + strlen(cmd);
     *p++ = '0' + BLK_SA;
-    *p++ = ',';
-    if (two) {                     // "U1:4,0,t,s"
+    *p++ = ' ';
+    if (two) {                     // "U1:4 0 t s"
         *p++ = '0';
-        *p++ = ',';
+        *p++ = ' ';
         utoa(a, p, 10);
-        strcat(cmd, ",");
+        strcat(cmd, " ");
         utoa(b, cmd + strlen(cmd), 10);
-    } else {                       // "B-P:4,n"
+    } else {                       // "B-P:4 n"
         utoa(a, p, 10);
     }
     return command_on(DBF_LFN_CMD, cmd) == 0;
@@ -997,7 +1073,7 @@ bool Table::blk_patch(unsigned long pos, const char* src, word n) {
         if (k > n) k = n;
         if (nxt_t == 0 && off + k + 1 > nxt_s) return false;   // past the end of the file
         if (!blk_command("B-P:", off + 2, 0, false)) return false;
-        if (krnio_write(DBF_LFN_WRITE, src, k) != (int)k) return false;
+        if (serial_write(DBF_LFN_WRITE, src, k) != (int)k) return false;
         blk_dirty = true;
         pos += k;
         src += k;
@@ -1054,13 +1130,14 @@ byte Table::save_in_place() {
     char* buf = rec_buf;                       // used as a block buffer
     cur_rec = NO_RECORD;
 
-    // 1. Directory: 1541/1571 header at 18/0 ("A"), 1581 at 40/0 ("D").
-    //    Anything else (FAT, host folders, CMD native) fails here.
+    // 1. Directory: 1581 header at 40/0 ("D"), 1541/1571 at 18/0 ("A"). The 1581 first: a
+    //    big file on it can have a block at 18/0 that also goes on at 18/1, while a 1541
+    //    has no track 40. Anything else (FAT, host folders, CMD native) fails here.
     byte dt = 0, ds = 0;
-    if (blk_load(18, 0) && nxt_t == 18 && nxt_s == 1) {
-        dt = 18; ds = 1;
-    } else if (blk_load(40, 0) && nxt_t == 40 && nxt_s == 3) {
+    if (blk_load(40, 0) && nxt_t == 40 && nxt_s == 3 && dbf_blk_read(buf, 1) == 1 && buf[0] == 'D') {
         dt = 40; ds = 3;
+    } else if (blk_load(18, 0) && nxt_t == 18 && nxt_s == 1 && dbf_blk_read(buf, 1) == 1 && buf[0] == 'A') {
+        dt = 18; ds = 1;
     }
     byte start_t = 0, start_s = 0, ftype = 0;
     byte ent_t = 0, ent_s = 0, ent_off = 0;    // the file's directory entry
@@ -1129,11 +1206,11 @@ byte Table::save_in_place() {
         for (word r = disk_count; r < total; r++) {
             const char* src = record_source(r);
             if (!src) { krnio_close(DBF_LFN_WRITE); goto reopen_fail; }
-            if (r == disk_count && has_eof) krnio_write(DBF_LFN_WRITE, src + 1, rb - 1);
-            else krnio_write(DBF_LFN_WRITE, src, rb);
+            if (r == disk_count && has_eof) serial_write(DBF_LFN_WRITE, src + 1, rb - 1);
+            else serial_write(DBF_LFN_WRITE, src, rb);
         }
         char eof = 0x1A;
-        krnio_write(DBF_LFN_WRITE, &eof, 1);
+        serial_write(DBF_LFN_WRITE, &eof, 1);
         krnio_close(DBF_LFN_WRITE);
         if (read_status_on(DBF_LFN_CMD) != 0) goto reopen_fail;
 
@@ -1156,7 +1233,7 @@ byte Table::save_in_place() {
         word blocks = (word)((bytes + 253) / 254);
         if (!blk_load(ent_t, ent_s)) goto done;
         if (!blk_command("B-P:", ent_off + 30, 0, false)) goto done;
-        if (krnio_write(DBF_LFN_WRITE, (const char*)&blocks, 2) != 2) goto done;
+        if (serial_write(DBF_LFN_WRITE, (const char*)&blocks, 2) != 2) goto done;
         blk_dirty = true;
     }
     if (!blk_flush()) goto done;
@@ -1343,15 +1420,15 @@ bool Table::write_header(const FieldDesc* f, byte n, unsigned long count, const 
     h.record_count = count;
     h.header_bytes = 32 + 32 * n + 1;
     h.record_bytes = record_length(f, n);
-    krnio_write(DBF_LFN_WRITE, (const char*)&h, 32);
+    serial_write(DBF_LFN_WRITE, (const char*)&h, 32);
     for (byte i = 0; i < n; i++) {
         FieldDesc d = f[i];
         memset(d.addr, 0, sizeof(d.addr));
         memset(d.reserved, 0, sizeof(d.reserved));
-        krnio_write(DBF_LFN_WRITE, (const char*)&d, 32);
+        serial_write(DBF_LFN_WRITE, (const char*)&d, 32);
     }
     char cr = 0x0D;
-    return krnio_write(DBF_LFN_WRITE, &cr, 1) == 1;
+    return serial_write(DBF_LFN_WRITE, &cr, 1) == 1;
 }
 
 // Open a new program file (type P) for writing.
@@ -1380,7 +1457,7 @@ Error Table::create(const char* filename, byte device, const FieldDesc* f, byte 
     if (open_write(filename, device)) {
         if (read_status_on(DBF_LFN_CMD) == 0) {  // 63 FILE EXISTS, 72 DISK FULL ...
             char eof = 0x1A;
-            if (write_header(f, n, 0, date)) krnio_write(DBF_LFN_WRITE, &eof, 1);
+            if (write_header(f, n, 0, date)) serial_write(DBF_LFN_WRITE, &eof, 1);
             krnio_close(DBF_LFN_WRITE);
             if (read_status_on(DBF_LFN_CMD) == 0) e = OK;
         } else {
@@ -1548,10 +1625,10 @@ Error Table::restructure(const FieldDesc* f, const byte* from, byte n, char* buf
             }
             d += f[i].length;
         }
-        krnio_write(DBF_LFN_WRITE, buf, record_length(f, n));
+        serial_write(DBF_LFN_WRITE, buf, record_length(f, n));
     }
     char eof = 0x1A;
-    krnio_write(DBF_LFN_WRITE, &eof, 1);
+    serial_write(DBF_LFN_WRITE, &eof, 1);
     krnio_close(DBF_LFN_WRITE);
     if (!bad && report) progress(total, total);
     if (read_status_on(DBF_LFN_CMD) != 0 && !bad) {  // e.g. 72 DISK FULL
@@ -1867,8 +1944,8 @@ static void merge_changes(const IndexEntry* b, word nb, const word* gone, word n
             if (lo < ng && gone[lo] == ea.rec_no) continue;
         }
         while (b != end && (!ha || Idx::entry_less(*b, ea)))
-            krnio_write(DBF_LFN_WRITE, (const char*)b++, sizeof(IndexEntry));
-        if (ha) krnio_write(DBF_LFN_WRITE, (const char*)&ea, sizeof(IndexEntry));
+            serial_write(DBF_LFN_WRITE, (const char*)b++, sizeof(IndexEntry));
+        if (ha) serial_write(DBF_LFN_WRITE, (const char*)&ea, sizeof(IndexEntry));
     } while (ha);
 }
 
@@ -1985,7 +2062,7 @@ Error Index::save(Table& t, const char* filename) {
 // Write an index that is in memory to its file.
 Error Index::write_ram(Table& t, const char* filename) {
     if (!Idx::idx_create_index(t, filename, fld, n)) return ERR_FILE;
-    krnio_write(DBF_LFN_WRITE, (const char*)entries, (int)(n * sizeof(IndexEntry)));
+    serial_write(DBF_LFN_WRITE, (const char*)entries, (int)(n * sizeof(IndexEntry)));
     return Idx::idx_close(t) ? OK : ERR_FILE;
 }
 
@@ -2105,7 +2182,7 @@ Error Index::build_big(Table& t, byte field_idx, const char* filename, char* tmp
         bool last = (runs == 0 && r >= total);
         bool ok = last ? Big::idx_create_index(t, filename, fld, k) : Big::idx_create(t, run_name(runs));
         if (ok) {
-            krnio_write(DBF_LFN_WRITE, (const char*)buf, (int)(k * sizeof(IndexEntry)));
+            serial_write(DBF_LFN_WRITE, (const char*)buf, (int)(k * sizeof(IndexEntry)));
             ok = Big::idx_close(t);
         }
         if (!ok) goto failed;
@@ -2165,7 +2242,7 @@ Error Index::build_big(Table& t, byte field_idx, const char* filename, char* tmp
                 if (low) out[on++] = *low->at++;
                 if (on == part || (!low && on)) {
                     if (progress(pass, done, final ? total : 0)) ok = false;
-                    krnio_write(DBF_LFN_WRITE, (const char*)out, (int)(on * sizeof(IndexEntry)));
+                    serial_write(DBF_LFN_WRITE, (const char*)out, (int)(on * sizeof(IndexEntry)));
                     done += on;
                     on = 0;
                 }

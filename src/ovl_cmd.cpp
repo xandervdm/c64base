@@ -163,7 +163,7 @@ static void flush_line() {
         p[lb_n++] = 13;
         p[lb_n] = 10;
     }
-    krnio_write(LFN_OUT, p, lb_n + 1);
+    Dbf::serial_write(LFN_OUT, p, lb_n + 1);
     lb_n = 0;
     if (krnio_pstatus[LFN_OUT] & KRNIO_NODEVICE) { fail("No printer"); stop = true; }
 }

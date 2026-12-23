@@ -206,7 +206,7 @@ static void put_at(byte row, byte col) {
 static bool emit() {
     put("\r\n");
     byte n = (byte)strlen(line);
-    return krnio_write(LFN_FMT, line, n) == n;
+    return Dbf::serial_write(LFN_FMT, line, n) == n;
 }
 
 static const char TEMP[] = "CBFORM.TMP";

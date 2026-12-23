@@ -124,8 +124,9 @@ void build_index(byte f, bool quiet) {
     else if (be != Dbf::OK)
         message("Index built, but not saved (disk full or protected?)", COL_DIM);
     else if (!quiet) {
-        name_to_ascii(buf, idx_name);
-        message2("Index saved as ", buf, COL_DIM);
+        char* shown = buf + 100;                 // (message2() makes its text in buf)
+        name_to_ascii(shown, idx_name);
+        message2("Index saved as ", shown, COL_DIM);
     }
 }
 
@@ -319,7 +320,7 @@ static void save_config() {
         // nothing else is open on that drive, so its command channel may be closed again
         krnio_setnam("");
         if (!krnio_open(LFN_CMD_OTHER, dev, 15)) return;
-        krnio_write(LFN_CMD_OTHER, cmd, (int)strlen(cmd));
+        Dbf::serial_write(LFN_CMD_OTHER, cmd, (int)strlen(cmd));
         krnio_close(LFN_CMD_OTHER);
     }
     strcpy(cmd, "0:");
@@ -333,7 +334,7 @@ static void save_config() {
     strcat(line, dbf_name);
     strcat(line, Dbf::date_order == Dbf::DATE_MDY ? "\rMDY\r" :
                  Dbf::date_order == Dbf::DATE_YMD ? "\rYMD\r" : "\rDMY\r");
-    krnio_write(LFN_FILE, line, (int)strlen(line));
+    Dbf::serial_write(LFN_FILE, line, (int)strlen(line));
     krnio_close(LFN_FILE);
     cfg_dev = dbf_device;
     cfg_order = Dbf::date_order;

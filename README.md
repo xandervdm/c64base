@@ -43,6 +43,7 @@ MANUAL.md                for users; docs/C64-BASE-Manual.pdf is made from it (to
 docs/ARCHITECTURE.md     how the program works: read this first if you want to change it
 LICENSE, THIRD-PARTY.md  licences (licenses/ has the GPL text)
 build/c64base.d64        disk with the program, its overlays and the sample tables
+build/c64base.d81        the same with data/big.dbf; both are in the release
 ```
 
 ## Build and run
@@ -349,6 +350,10 @@ unsaved ones). How F6 saves depends on where the table is:
   The same happens for P Pack, and when more than 1,024 records of a table in
   RAM have been changed.
 
+For `data/big.dbf` (5,000 records, 260 KB) in VICE without the slow bus emulation, one changed
+record takes 0.4 to 11 seconds to save on a `.d81` (the drive has to follow the file's blocks up to
+the record) and 32 seconds in a host folder.
+
 Saving to another drive (F8, S) always writes a complete file there and
 carries on with that copy. The table keeps its original date (the C64 has no
 clock). The index is saved after every save, and rebuilt when record numbers
@@ -370,7 +375,7 @@ so there a big table opens in natural order. F5 still switches to index order.
   ...) on the table's drive, up to 8 at a time, or as many as the drive can have open.
   The drive needs room for about twice the index's size (12 bytes per record) while this
   runs. If it's interrupted, the temporary files are removed the next time. The 5,000 records
-  of `data/big.dbf` take about 1.5 minutes from a VICE folder without the slow bus
+  of `data/big.dbf` take about 80 seconds from a VICE folder without the slow bus
   emulation; 700 records on a (emulated) stock 1541 take about 3 minutes.
 - **Going back** without the `P` command: the records around the current one are kept in
   the part of the work buffer that isn't used for changes, so only one page in three or four
@@ -401,7 +406,9 @@ list; only the built-in default `CUSTOMER.DBF` (unshifted, so `customer.dbf` to
 VICE) needs a lower-case host name on case-sensitive systems such as Linux.
 
 In VS Code, F5 ("Launch Vice") builds with VS64 and gives VICE your `data/`
-folder as drive 8 and `build/` (where the overlay files are written) as drive 9. Builds must be optimised: `project-config.json` uses the
+folder as drive 8 and `build/` (where the overlay files are written) as drive 9. For big tables, put a
+disk image in drive 8 instead (saving is much quicker), but don't keep it in `build/`: VS64
+can empty that folder. Builds must be optimised: `project-config.json` uses the
 debug preset with `"compilerFlags": "-O2"` (VS64 passes `-O0 -O2`, the later
 one wins). Unoptimised `-O0` and VS64's release preset (`-O3`) produce code too
 big for the memory map.
@@ -512,11 +519,11 @@ and rebuilt. Big and small tables use the same format.
   exactly as stored.
 - Searching a large table reads it once from start to end, then goes through
   the index once to put the matches in order: minutes on a stock 1541.
-- In-place saving is tested in VICE (1541 and 1581 drive emulation, d64/d81);
+- Saving in place is tested in VICE (drive emulation and virtual drives, d64/d81);
   not yet on real drives, Pi1541 or SD2IEC with a mounted disk image.
-- Memory: the resident program has about 0.1 KB left (functions' local
-  variables live there too) and `CBFILE` less than 0.1 KB; `CBCMD` has about
-  2 KB, `CBFORM` 6 KB, `CBSTRUCT` 7 KB and `CBSEARCH` 8 KB (`tools/memory.py`
+- Memory: the resident program has only a few bytes left (functions' local
+  variables live there too), `CBFILE` 0.1 KB and `CBCMD` 0.4 KB; `CBSTRUCT` has
+  4.5 KB, `CBFORM` 6 KB and `CBSEARCH` 7 KB (`tools/memory.py`
   shows it after a build). New features should go into overlays and keep their
   locals small.
 - One index per table, on one field.
@@ -529,15 +536,30 @@ and rebuilt. Big and small tables use the same format.
   that takes a while.
 - Dot prompt: no LOCATE/CONTINUE, SKIP, WHILE, date arithmetic (`date + 30`),
   memory variables, SET commands, INDEX ON, reports or LOWER/AT/SPACE/ROUND...
-  (these were left out to fit the old 14 KB slot; the 2 KB now free allows a
-  few back).
+  (left out for lack of room).
 - Oscar64 (git version used here) can miscompile a test of a pointer against
   null in a `return` (`return !p;`): `ovl_cmd.cpp` uses flags instead.
+
+## How this was made
+
+C64 BASE is my idea: I wanted dBASE and Q&A on a C64, in 80 columns. I decided what it
+should do and how it should work, and tried it out at every step. Most of the code and
+documentation was written by Claude, Anthropic's AI model, working to my direction.
+
+You don't have to take its quality on trust. The source is all here, with comments, and
+`./build.sh test` runs over 140,000 checks, then uses the finished program in VICE. So far
+it has only been tested in VICE, not on real hardware. If something doesn't work, please
+open an issue.
+
+It builds on the work of others: the [Oscar64](https://github.com/drmortalwombat/oscar64)
+compiler, and the "soft80" character set from cc65 by Groepaz/Hitmen.
+
+Xander
 
 ## Licence
 
 The source, including the soft80 and dbf libraries, is under the
 [MIT license](LICENSE). The font's letters, digits and punctuation come from
 cc65's "soft80" charset (Groepaz/Hitmen, zlib license). The ready-to-run `.prg`,
-`.d64` and `.zip` files contain parts of the Oscar64 runtime library and are
+`.d64`, `.d81` and `.zip` files contain parts of the Oscar64 runtime library and are
 distributed under the GNU GPL version 3. See [THIRD-PARTY.md](THIRD-PARTY.md).

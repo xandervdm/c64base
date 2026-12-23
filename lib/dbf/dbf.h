@@ -163,6 +163,7 @@ struct Reader {
 // Read up to n bytes from the open file lfn, fast; returns how many there were. dst nullptr:
 // throw them away. krnio_pstatus[lfn] is KRNIO_EOF after the last byte of the file.
 word serial_read(byte lfn, char* dst, word n);
+int  serial_write(byte lfn, const char* src, int n);
 
 struct IndexEntry {
     char key[DBF_KEY_LEN];
