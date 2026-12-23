@@ -2,7 +2,7 @@
 #define IMG_SIZE 600
 #include "apptest.h"
 #include "makedbf.h"
-#pragma compile("ovl_search.cpp")
+#pragma compile("ovl_search_ui.cpp")
 bool startup_open() { return false; } bool confirm_discard() { return true; } void cmd_save() {} void cmd_menu() { pend_cmd = PEND_EXPORT; }
 bool open_named(const char*, byte) { return false; } void dot_prompt() {} bool design_new() { return false; } bool design_modify() { return false; } void design_form() {}
 

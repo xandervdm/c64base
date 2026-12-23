@@ -44,12 +44,16 @@ def prepare():
             s = s.replace('static byte ovl_device;', 'byte ovl_device = 8;')
             # and run the main loop until the keys they typed are used up
             s = s.replace('int main() {', 'int app_main() {')
-            a = '    for (;;) {\n        byte k = C::get_key();\n        bool open = '
+            a = '    for (;;) {\n        byte k = C::poll_key();\n        if (k == KEY_NONE) {\n'
             assert a in s, 'the main loop has changed: adapt tests/run.py'
-            s = s.replace(a, '    return 0;}int app_loop() {for (;;) {\n        byte k = C::main_key(); '
-                             'if (k == KEY_NONE) return 0;\n        bool open = ')
+            s = s.replace(a, '    return 0;}int app_loop() {for (;;) {\n        byte k = C::main_key();\n'
+                             '        if (k == KEY_NONE) { return 0;\n')
             # (random keys must not leave the program)
             s = s.replace('static void quit() {', 'static void quit() { if (fs_main_hook) return;')
+            # (Find is there without its overlay, see add_missing())
+            a = 'else if (use_overlay(OVL_FILE)) find_in_file();'
+            assert a in s
+            s = s.replace(a, 'else find_in_file();')
             s = s.replace('\nstatic void refresh() {', '\nvoid refresh() {')
             s = s.replace('\nbool use_overlay(byte id) {', '\nbool real_use_overlay(byte id) {')
         to = os.path.join(OUT, f)
@@ -66,9 +70,15 @@ def prepare():
     s = re.sub(r'^#pragma (code|data).*|^__export.*|^#include <soft80.*', '', s, flags=re.M)
     s = re.sub(r'\bline\b', 'cfg_line', s[:s.index('// Called once by main()')])
     open(OUT + '/src/startup.inc', 'w', encoding='utf-8').write(s)
+    # two overlays without a part that is tested elsewhere, or the tests are too big
+    for name, cut in (('ovl_struct', '// ---- The index of a big table'), ('ovl_search', '#undef FIND_NAME')):
+        s = open(f'{OUT}/src/{name}.cpp', encoding='utf-8').read()
+        open(f'{OUT}/src/{name}_ui.cpp', 'w', encoding='utf-8').write(s[:s.index(cut)])
     # the tests go next to them: #pragma compile only finds files in the same folder
     for f in glob.glob('tests/unit/*.*'):
         shutil.copy(f, OUT + '/src')
+    for f in glob.glob(OUT + '/src/test_*.cpp'):
+        add_missing(f)
     # the real line editor, for the fake screen
     s = open('lib/soft80/soft80.cpp', encoding='utf-8').read()
     # and all of it, with keys from the test instead of the KERNAL
@@ -84,6 +94,23 @@ def prepare():
     open(OUT + '/input.inc', 'w', encoding='utf-8').write(m[0])
 
 
+def add_missing(path):
+    """The main program calls functions in overlays; add those a test doesn't have"""
+    s = open(path, encoding='utf-8').read()
+    seen = s
+    for h in re.findall(r'#include "(\w+test\.h)"', s):
+        seen += open('tests/unit/' + h, encoding='utf-8').read()
+    if 'apptest.h' not in seen:
+        return
+    if 'ovl_file.cpp' not in seen:
+        s += '\n#define FIND_NAME find_in_file\n#include "find.h"\n'
+    if 'ovl_search.cpp' not in seen:
+        s += '\nvoid find_in_search() {}\n'
+    if 'ovl_struct.cpp' not in seen and 'big_index' not in seen:
+        s += '\nvoid big_index() {}\n'
+    open(path, 'w', encoding='utf-8').write(s)
+
+
 def options(name):
     """More compiler options, from a line "// run.py: -dX=1" in the test"""
     m = re.search(r'^// run.py: (.*)', open(f'tests/unit/{name}.cpp', encoding='utf-8').read(), re.M)
@@ -94,7 +121,7 @@ def run(oscar, n):
     """Compile and run one test: its name, the result line, seconds, all it printed"""
     t0 = time.time()
     try:
-        r = subprocess.run([oscar, '-n', '-O2', '-e', '-tf=prg', f'-i={OUT}/lib', f'-i={OUT}/src', f'-i={OUT}', '-i=tests/unit',
+        r = subprocess.run([oscar, '-n', '-O2', '-e', '-tf=prg', '-dDBF_PLAIN_READ', f'-i={OUT}/lib', f'-i={OUT}/src', f'-i={OUT}', '-i=tests/unit',
                             *options(n), f'-o={OUT}/{n}.prg', f'{OUT}/src/{n}.cpp'],
                            capture_output=True, timeout=300)
         text = (r.stdout + r.stderr).decode('latin1')

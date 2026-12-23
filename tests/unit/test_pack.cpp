@@ -1,4 +1,4 @@
-// run.py: -dFD_ARENA=4000 -dPOOL_BYTES_OVERRIDE=1500
+// run.py: -dFD_ARENA=3400 -dPOOL_BYTES_OVERRIDE=2100
 // Packing with the main program, and leaving it with unsaved changes.
 #include "filestest.h"
 

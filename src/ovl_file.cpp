@@ -24,6 +24,7 @@ __export const char ovl1_stamp[] = BUILD_STAMP;
 #pragma optimize(size, outline)
 
 static void save_config();
+static bool unsaved();
 
 // Append to buf
 __noinline static void cat(const char* t) { strcat(buf, t); }
@@ -104,46 +105,27 @@ static void make_index_name() {
     strcat(idx_name, last >= 0xC1 && last <= 0xDA ? ".64\xD8" : ".64X");
 }
 
-// Shown while a big index is being built; that can take minutes.
-static void index_progress(byte pass, word done, word total) {
-    if (pass) {
-        strcpy(buf, "Building index: merging, pass ");
-        cat_num(pass);
-        cat(" (");
-    } else {
-        strcpy(buf, "Building index: reading records (");
-    }
-    cat_num(done);
-    cat(" of ");
-    cat_num(total);
-    cat(")");
-    message(buf, COL_DIM);
-}
-
-// Build the index over field f and save it. 'quiet' keeps the message line.
+// Build the index over field f and save it. 'quiet' keeps the message line. For a big
+// table that takes minutes and is done in CBSTRUCT, which has the room for it: see
+// big_index() there. The main loop calls it.
 void build_index(byte f, bool quiet) {
+    have_index = false;
+    first_field = f;
+    if (index.paged()) {
+        pend_cmd = PEND_INDEX;
+        return;
+    }
     if (!quiet) message2("Building index on ", table.field(f).name, COL_DIM);
-    // A RAM index is sorted where it is kept. A big one needs the whole pool:
-    // the work buffer (no changes now) is set up again afterwards.
-    bool big = index.paged();
-    if (big) table.attach_work_buffer(nullptr, 0);
-    Dbf::Error be = index.build_file(table, f, idx_name, pool,
-                                     big ? POOL_BYTES : index.max_entries() * sizeof(Dbf::IndexEntry),
-                                     index_progress);
-    if (big) attach_rest();
-    // (a RAM index works even if it couldn't be written)
-    have_index = be == Dbf::OK || (!big && index.count() == table.record_count());
-    if (have_index) {
-        if (be != Dbf::OK)
-            message("Index built, but not saved (disk full or protected?)", COL_DIM);
-        else if (!quiet)
-        {
-            char shown[17];
-            name_to_ascii(shown, idx_name);
-            message2("Index saved as ", shown, COL_DIM);
-        }
-    } else {
-        message("No index: disk full or damaged? Natural order only", COL_ERR);
+    Dbf::Error be = index.build_file(table, f, idx_name);
+    // (it works even if it couldn't be written)
+    have_index = be == Dbf::OK || index.count() == table.record_count();
+    if (!have_index)
+        message("No index: a record can't be read. Natural order only", COL_ERR);
+    else if (be != Dbf::OK)
+        message("Index built, but not saved (disk full or protected?)", COL_DIM);
+    else if (!quiet) {
+        name_to_ascii(buf, idx_name);
+        message2("Index saved as ", buf, COL_DIM);
     }
 }
 
@@ -161,6 +143,7 @@ static void start_order() {
 bool open_table() {
     have_index = false;
     use_index = false;
+    pend_cmd = PEND_NONE;
     pos = 0;
     drawn_top = 0xFFFF;
     clear_search();
@@ -184,7 +167,10 @@ bool open_table() {
         message("Index loaded", COL_DIM);
     } else {
         // (a stale index still says which field was chosen)
-        build_index(ie == Dbf::ERR_STALE ? index.field() : pick_index_field(), false);
+        first_field = ie == Dbf::ERR_STALE ? index.field() : pick_index_field();
+        // For a big table that takes minutes: only when it is asked for
+        if (index.paged()) message("Not indexed yet - F5 puts it in order (that can take minutes)", COL_DIM);
+        else build_index(first_field, false);
     }
     start_order();
     load_form();
@@ -247,7 +233,8 @@ bool do_save(byte dev, bool pack) {
         if (index.save(table, idx_name) != Dbf::OK) build_index(fld, true);
     } else {
         if (resize) setup_memory();
-        build_index(fld, true);
+        // (a big table without an index stays so, until F5)
+        if (have_index || !index.paged()) build_index(fld, true);
     }
     use_index = have_index && was_ordered;
     if (pack) pos = 0;
@@ -569,7 +556,6 @@ void load_form() {
 
 struct DirEntry {
     char name[17];       // as stored on the disk (PETSCII), 0-terminated
-    byte type;           // 'P' PRG, 'S' SEQ, 'U' USR, ...
     word blocks;
 };
 
@@ -640,9 +626,6 @@ static int read_dir(byte dev, char* disk_name, word& blocks_free, bool& more) {
         DirEntry e;
         strncpy(e.name, q1 + 1, 16);
         e.name[16] = 0;
-        char* t = q2 + 1;
-        while (*t == ' ' || *t == '*') t++;
-        e.type = *t;
         e.blocks = blocks;
         dir_list[(byte)count++] = e;
     }
@@ -670,8 +653,7 @@ static void pick_row(byte i, int count, byte top, byte sel) {
     C::print_field(6, row, line, 18);
     utoa(e.blocks, line, 10);
     strcat(line, e.blocks == 1 ? " block" : " blocks");
-    C::print_field(26, row, line, 14);
-    C::print_field(42, row, e.type == 'S' ? "SEQ" : e.type == 'U' ? "USR" : "PRG", 34);
+    C::print_field(26, row, line, 50);
 }
 
 // Type a file name (with optional "drive:"). Returns false if cancelled.
@@ -738,7 +720,7 @@ static bool cmd_pick() {
         C::draw_box(2, ROW_TOP, 76, ROW_BOTTOM - ROW_TOP + 1, true);
         C::set_attr(0, ROW_HELP, 80, COL_BAR_FG, COL_BAR_BG);
         C::print_field(0, ROW_HELP,
-            " \x18\x19 Choose   RETURN Open   D Next drive   T Type a name   RUN/STOP Cancel", 80);
+            " \x18\x19-Choose   RETURN-Open   D-Next drive   T-Type a name   RUN/STOP-Cancel", 80);
         strcpy(buf, "Reading the directory of drive ");
         cat_num(dev);
         cat("...");
@@ -768,7 +750,6 @@ static bool cmd_pick() {
         C::set_attr(4, ROW_TOP + 1, 72, COL_DIM, COL_BG);
         C::print_at(6, ROW_TOP + 1, "Name");
         C::print_at(26, ROW_TOP + 1, "Size");
-        C::print_at(42, ROW_TOP + 1, "Type");
 
         if (count < 0)       message("No drive answers - D for the next one", COL_ERR);
         else if (count == 0) message("No .DBF files here - D next drive, T type a name", COL_MSG);
@@ -919,3 +900,6 @@ void cmd_menu() {
         if (k == 'S') { cmd_save(); return; }
     }
 }
+
+#define FIND_NAME find_in_file
+#include "find.h"

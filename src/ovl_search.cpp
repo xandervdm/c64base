@@ -388,8 +388,8 @@ static void spec_show(byte f) {
 // it.
 static void search_form() {
     form_frame();
-    C::set_attr(70, ROW_TITLE, 10, BLACK, COL_SPEC_BG);
-    C::print_field(70, ROW_TITLE, " SEARCH", 10);
+    C::set_attr(72, ROW_TITLE, 8, BLACK, COL_SPEC_BG);
+    C::print_field(72, ROW_TITLE, " SEARCH", 8);
     byte nf = form_rows();
     for (byte f = 0; f < nf; f++) spec_show(f);
     help_bar(2);
@@ -541,7 +541,7 @@ static byte status_of(byte dev) {
         if (!krnio_open(lfn, dev, 15)) return 255;
     }
     krnio_pstatus[lfn] = KRNIO_OK;
-    int n = krnio_read(lfn, ex_status, 39);
+    int n = (int)Dbf::serial_read(lfn, ex_status, 39);
     if (!own) krnio_close(lfn);
     if (n > 0 && ex_status[n - 1] == 13) n--;
     ex_status[n > 0 ? n : 0] = 0;
@@ -699,3 +699,7 @@ void cmd_export() {
     strcat(buf, shown);
     message(buf, COL_DIM);
 }
+
+#undef FIND_NAME
+#define FIND_NAME find_in_search
+#include "find.h"

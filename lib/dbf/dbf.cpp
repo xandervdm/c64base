@@ -184,6 +184,7 @@ bool Table::saved_in_place() const   { return last_in_place; }
 void Table::clear_changes() {
     memset(changed, 0, sizeof(changed));
     change_overflow = false;
+    ahead_max = ahead_n = 0;
 }
 byte Table::device() const           { return dev; }
 const char* Table::name() const      { return fname; }
@@ -276,10 +277,23 @@ void Table::close_on(Reader& r) {
 #pragma optimize(size, outline)
 #pragma code(dbf_fcode)
 #pragma data(dbf_fdata)
+// A table on a drive that can't jump to a place in a file: use the top three quarters of
+// the work buffer for records read ahead, see read_record(). The change slots fill it from
+// the bottom; write_record() gives this up when they get there.
+void Table::read_ahead_on() {
+    ahead_n = 0;
+    ahead_max = 0;
+    if (in_cache || can_position || !work_buf) return;
+    word first = work_size >> 2;
+    ahead_buf = work_buf + first;
+    ahead_max = (work_size - first) / hdr.record_bytes;
+}
+
 // Decides how the table is kept (see "WHERE A RECORD COMES FROM" at the top) and loads
 // it if it fits.
 Error Table::attach_work_buffer(char* buf, unsigned size) {
     if (dirty) return ERR_RANGE;
+    ahead_max = ahead_n = 0;
     work_buf = buf;
     work_size = size;
     in_cache = false;
@@ -309,6 +323,7 @@ Error Table::attach_work_buffer(char* buf, unsigned size) {
     }
     if (!in_cache) {
         slot_max = (word)(work_size / (hdr.record_bytes + 2));
+        read_ahead_on();
     }
     cur_rec = NO_RECORD;
     if (keep != NO_RECORD && keep < record_count()) read_record(keep);
@@ -425,6 +440,75 @@ void Table::close() {
 
 // ---- Low level reading --------------------------------------------------------
 
+#ifndef DBF_PLAIN_READ
+// Take up to 'left' (not 0) bytes from the drive that is talking, to dst, or nowhere if that
+// is nullptr. Stops after the last byte of the file or at an error, see the KERNAL's status
+// byte at $90; returns how many are missing.
+__noinline static word take_bytes(char* dst, word left) {
+    return __asm {
+        lda dst                 // count in the compiler's work registers: changing dst and
+        sta __addr                // left themselves is undefined
+        lda dst + 1
+        sta __addr + 1
+        lda left
+        sta __accu
+        lda left + 1
+        sta __accu + 1
+    next:
+        jsr $ffa5               // ACPTR: a byte from the serial bus
+        ldx $90
+        beq good
+        cpx #$40                // the last byte of the file?
+        bne end                 // no, an error: the byte is not good
+    good:
+        ldy __addr + 1
+        beq count
+        ldy #0
+        sta (__addr), y
+        inc __addr
+        bne count
+        inc __addr + 1
+    count:
+        lda __accu
+        bne low
+        dec __accu + 1
+    low:
+        dec __accu
+        lda $90
+        bne end
+        lda __accu
+        ora __accu + 1
+        bne next
+    end:                        // the result is what is left in __accu
+    };
+}
+#endif
+
+// Read up to n bytes from the open file lfn; returns how many there were. Without dst
+// (nullptr) they are thrown away. Like krnio_read(), but it takes the bytes straight from
+// the serial bus routine instead of through CHRIN and three functions, which is several times
+// as fast with a quick drive. (DBF_PLAIN_READ: without assembler, for the tests.)
+word serial_read(byte lfn, char* dst, word n) {
+    if (!n || krnio_pstatus[lfn] == KRNIO_EOF || !krnio_chkin(lfn)) return 0;
+    word left = n;
+#ifdef DBF_PLAIN_READ
+    krnioerr st;
+    do {
+        char ch = krnio_chrin();
+        st = krnio_status();
+        if (st && st != KRNIO_EOF) break;
+        if (dst) *dst++ = ch;
+        left--;
+    } while (left && !st);
+#else
+    left = take_bytes(dst, left);
+    krnioerr st = krnio_status();
+#endif
+    krnio_clrchn();
+    krnio_pstatus[lfn] = st;
+    return n - left;
+}
+
 // Ask the drive to go to a place in the file. False if it doesn't know how.
 bool Table::try_position(Reader& r, unsigned long pos) {
     // "P" + channel (secondary address) + 32 bit little endian byte offset.
@@ -460,16 +544,16 @@ Error Table::seek_on(Reader& r, unsigned long pos) {
         if (can_position && pos && try_position(r, pos)) return OK;
     }
     unsigned long skip = pos - r.pos;
-    if (krnio_chkin(r.ch)) {
-        while (skip && !krnio_status()) {
-            krnio_chrin();
-            skip--;
-        }
-        krnio_clrchn();
+    while (skip) {
+        word k = skip > 0x8000 ? 0x8000 : (word)skip;
         // An error, or the end of the file: the drive has closed the channel, and asking a
         // 1541 for more could make the C64 wait for ever. With the file closed here too,
         // read_on() fails and gets the drive's message.
-        if (krnio_status()) close_on(r);
+        if (serial_read(r.ch, nullptr, k) != k || krnio_pstatus[r.ch]) {
+            close_on(r);
+            break;
+        }
+        skip -= k;
     }
     r.pos = pos;
     return OK;
@@ -480,9 +564,8 @@ Error Table::seek_on(Reader& r, unsigned long pos) {
 // is set: such data must never be written back. The drive's own answer can't be relied
 // on for this: some just end the file and report "00, OK".
 void Table::read_on(Reader& r, char* dst, word n) {
-    int got = krnio_read(r.ch, dst, n);
-    if (got < 0) got = 0;
-    if ((word)got < n) {
+    word got = r.is_open ? serial_read(r.ch, dst, n) : 0;
+    if (got < n) {
         memset(dst + got, ' ', n - got);
         read_failed = true;
         if (drive_status(nullptr, 0) == 0) status[0] = 0;    // ("00, OK" would mislead)
@@ -526,6 +609,15 @@ int Table::find_slot(word rec_no) const {
     return -1;
 }
 
+// Read cnt records from the file. False if not all of them could be read.
+__noinline bool Table::fetch(word first, word cnt, char* to) {
+    word rb = hdr.record_bytes;
+    if (seek(hdr.header_bytes + (unsigned long)first * rb) != OK) return false;
+    read_failed = false;
+    read_bytes(to, cnt * rb);
+    return !read_failed;
+}
+
 // Get a record into rec_buf, from wherever it is. Costs nothing if it is there already.
 Error Table::read_record(word rec_no) {
     if (!opened) return ERR_NOT_OPEN;
@@ -540,15 +632,28 @@ Error Table::read_record(word rec_no) {
         if (s >= 0) {
             memcpy(rec_buf, slot_data((word)s), rb);
         } else {
-            unsigned long pos = hdr.header_bytes + (unsigned long)rec_no * rb;
-            Error e = seek(pos);
-            if (e != OK) return e;
-            read_failed = false;
-            read_bytes(rec_buf, rb);
-            if (read_failed) {
+            // Going back on a drive that can't jump means reading from the start of the file.
+            // So as many records as fit are read at once: from here on, or, when jumping back
+            // or far ahead, most of them before this one (see read_ahead_on()).
+            if ((word)(rec_no - ahead_first) >= ahead_n) {
                 cur_rec = NO_RECORD;
-                return ERR_FILE;
+                word cnt = ahead_max;
+                if (cnt) {
+                    word first = rec_no;
+                    if ((word)(first - ahead_first - ahead_n) >= cnt) {   // (back: wraps round)
+                        first -= cnt - (cnt >> 2) - 1;           // (this one included)
+                        if (first > rec_no) first = 0;           // (wrapped round)
+                    }
+                    ahead_first = first;
+                    ahead_n = 0;
+                    first = disk_count - first;
+                    if (cnt > first) cnt = first;
+                    if (fetch(ahead_first, cnt, ahead_buf)) ahead_n = cnt;
+                    else ahead_max = 0;                  // one by one, to find the bad one
+                }
+                if (!ahead_n && !fetch(rec_no, 1, rec_buf)) return ERR_FILE;
             }
+            if (ahead_n) memcpy(rec_buf, ahead_buf + (rec_no - ahead_first) * rb, rb);
         }
     }
     cur_rec = rec_no;
@@ -730,6 +835,7 @@ Error Table::write_record() {
             if (slot_count >= slot_max) return ERR_FULL;
             s = (int)slot_count++;
             *(word*)(slot_data((word)s) - 2) = rec;
+            if (slot_data(slot_count) > ahead_buf) ahead_max = ahead_n = 0;
         }
         memcpy(slot_data((word)s), rec_buf, rb);
     }
@@ -820,7 +926,7 @@ static const byte BLK_SA = 4;
 // library remembers is cleared first.
 int dbf_blk_read(char* dst, int n) {
     krnio_pstatus[DBF_LFN_WRITE] = KRNIO_OK;
-    return krnio_read(DBF_LFN_WRITE, dst, n);
+    return (int)serial_read(DBF_LFN_WRITE, dst, n);
 }
 // What save_in_place() reports. NO: this isn't a Commodore disk, or the file isn't as
 // expected; nothing was changed, so write a complete file instead. FAILED: an error
@@ -1067,6 +1173,7 @@ reopen_fail:
         hdr.record_count = total;
         slot_count = 0;
         clear_changes();
+        read_ahead_on();
         dirty = false;
     }
     if (!open_on(data)) {
@@ -1533,6 +1640,16 @@ void Index::release() {
     if (tab) tab->close_on(file);
 }
 
+// Start building an index over field f.
+void Index::begin(Table& t, byte f, const char* filename) {
+    release();
+    clear();
+    tab = &t;
+    fld = f;
+    file.name = filename;
+    base = t.record_count();
+}
+
 // Compare two keys: less than 0, 0, or more than 0.
 static int key_cmp(const char* a, const char* b) {
     return memcmp(a, b, DBF_KEY_LEN);
@@ -1622,8 +1739,20 @@ word Index::rec_no(word p) {
 word Index::lower_bound(const char* key, byte len) {
     char k[DBF_KEY_LEN];
     word lo = 0, hi = n;
+    // A drive that can't jump to a place in the file would have to read it from the start
+    // again for most steps. There, first go forward through the file, looking only at the
+    // last key of each window; then load the right window and go on in memory.
+    bool forward = pg && !tab->fast_seek();
     while (lo < hi) {
         word mid = (lo + hi) >> 1;
+        if (forward) {
+            mid = lo | (DBF_INDEX_WINDOW - 1);
+            if (mid >= hi) {
+                forward = false;
+                if (!in_ram(lo)) load_window(lo);
+                continue;
+            }
+        }
         key_at(mid, k);
         if (memcmp(k, key, len) < 0) lo = mid + 1; else hi = mid;
     }
@@ -1714,230 +1843,51 @@ Error Index::update(Table& t, word rec) {
 
 #pragma code(dbf_fcode)
 #pragma data(dbf_fdata)
-// The order of entries: by key, and for equal keys by record number.
-static bool entry_less(const IndexEntry& a, const IndexEntry& b) {
-    int c = key_cmp(a.key, b.key);
-    return c < 0 || (c == 0 && a.rec_no < b.rec_no);
+namespace Idx {                     // for the parts in dbf_fcode
+#include "idxtools.h"
 }
 
-// Shell sort: like insertion sort, but first over big distances and then over smaller
-// ones. Little code, no extra memory, and fast enough for the few hundred entries that
-// fit in RAM.
-void Index::sort(IndexEntry* e, word cnt) {
-    word gap = 1;
-    while (gap < cnt / 3) gap = gap * 3 + 1;
-    for (; gap; gap /= 3) {
-        for (word i = gap; i < cnt; i++) {
-            IndexEntry t = e[i];
-            word j = i;
-            while (j >= gap && entry_less(t, e[j - gap])) {
-                e[j] = e[j - gap];
-                j -= gap;
-            }
-            e[j] = t;
-        }
-    }
-}
-
-// Send a DOS command made of two parts and read the status (0 = OK).
-static byte idx_cmd(Table& t, const char* a, const char* b) {
-    char cmd[40];
-    strcpy(cmd, a);
-    strcat(cmd, b);
-    return t.dos_command(cmd);
-}
-
-// Open 'name' for writing on DBF_LFN_WRITE, replacing an older file
-static bool idx_create(Table& t, const char* name) {
-    idx_cmd(t, "S0:", name);
-    char nm[28];
-    strcpy(nm, "0:");
-    strcat(nm, name);
-    strcat(nm, ",P,W");
-    krnio_setnam(nm);
-    if (!krnio_open(DBF_LFN_WRITE, t.device(), DBF_LFN_WRITE)) return false;
-    if (t.drive_status(nullptr, 0) == 0) return true;
-    krnio_close(DBF_LFN_WRITE);
-    return false;
-}
-
-// ... and with the index file header first
-static bool idx_create_index(Table& t, const char* name, byte fld, word entries) {
-    if (!idx_create(t, name)) return false;
-    IndexHeader h;
-    h.magic = INDEX_MAGIC;
-    h.record_count = t.record_count();
-    h.year = t.hdr.year;
-    h.month = t.hdr.month;
-    h.day = t.hdr.day;
-    h.field = fld;
-    h.key_len = DBF_KEY_LEN;
-    h.version = INDEX_VERSION;
-    h.entries = entries;
-    krnio_write(DBF_LFN_WRITE, (const char*)&h, sizeof(h));
-    return true;
-}
-
-// Close the file written and check the drive's answer
-static bool idx_close(Table& t) {
-    krnio_close(DBF_LFN_WRITE);
-    return t.drive_status(nullptr, 0) == 0;
-}
-
-// Name of temporary run file i of generation g: DBFIXA00 ...
-static char run_nm[12] = "DBFIXA00";
-// The names of the temporary files: DBFIX, a letter for the generation, and a number.
-static const char* run_name(byte g, byte i) {
-    run_nm[5] = 'A' + g;
-    run_nm[6] = '0' + i / 10;
-    run_nm[7] = '0' + i % 10;
-    return run_nm;
-}
-
-// Open such a file for reading.
-static bool open_run(Table& t, byte lfn, byte g, byte i) {
-    krnio_setnam(run_name(g, i));
-    if (!krnio_open(lfn, t.device(), lfn)) return false;
-    if (t.drive_status(nullptr, 0) == 0) return true;
-    krnio_close(lfn);
-    return false;
-}
-
-// Merge two sorted lists into one, written to DBF_LFN_WRITE: take the smaller of the
-// two first entries, again and again. The first list is the open file 'la'. The second
-// is the open file 'lb', or the array b[0..nb) if lb is 0. Entries of the first list
-// whose record is in gone[0..ng), which must be sorted, are left out.
+// Merge the index file, open as DBF_LFN_INDEX, with the sorted entries b[0..nb) into
+// DBF_LFN_WRITE: take the smaller of the two first ones, again and again. Entries of the
+// file whose record is in gone[0..ng), which must be sorted, are left out.
 //
-// ea and eb are the entries at the front of the lists; ha and hb tell whether there is
-// one.
-static void merge_streams(byte la, byte lb, const IndexEntry* b, word nb,
-                          const word* gone, word ng) {
-    IndexEntry ea, eb;
-    word ib = 0;
-    bool ha = krnio_read(la, (char*)&ea, sizeof(IndexEntry)) == sizeof(IndexEntry);
-    bool hb;
-    for (;;) {
-        if (lb) hb = krnio_read(lb, (char*)&eb, sizeof(IndexEntry)) == sizeof(IndexEntry);
-        else if ((hb = ib < nb)) eb = b[ib++];
-        for (;;) {
-            if (ha && ng) {
-                word lo = 0, hi = ng;
-                while (lo < hi) {
-                    word mid = (lo + hi) >> 1;
-                    if (gone[mid] < ea.rec_no) lo = mid + 1; else hi = mid;
-                }
-                if (lo < ng && gone[lo] == ea.rec_no) {
-                    ha = krnio_read(la, (char*)&ea, sizeof(IndexEntry)) == sizeof(IndexEntry);
-                    continue;
-                }
+// ea is the entry at the front of the file's; ha tells whether there is one.
+static void merge_changes(const IndexEntry* b, word nb, const word* gone, word ng) {
+    IndexEntry ea;
+    const IndexEntry* end = b + nb;
+    bool ha;
+    do {
+        ha = serial_read(DBF_LFN_INDEX, (char*)&ea, sizeof(IndexEntry)) == sizeof(IndexEntry);
+        if (ha && ng) {
+            word lo = 0, hi = ng;
+            while (lo < hi) {
+                word mid = (lo + hi) >> 1;
+                if (gone[mid] < ea.rec_no) lo = mid + 1; else hi = mid;
             }
-            if (!ha && !hb) return;
-            if (ha && (!hb || !entry_less(eb, ea))) {
-                krnio_write(DBF_LFN_WRITE, (const char*)&ea, sizeof(IndexEntry));
-                ha = krnio_read(la, (char*)&ea, sizeof(IndexEntry)) == sizeof(IndexEntry);
-            } else {
-                krnio_write(DBF_LFN_WRITE, (const char*)&eb, sizeof(IndexEntry));
-                break;                              // next from b
-            }
+            if (lo < ng && gone[lo] == ea.rec_no) continue;
         }
-    }
+        while (b != end && (!ha || Idx::entry_less(*b, ea)))
+            krnio_write(DBF_LFN_WRITE, (const char*)b++, sizeof(IndexEntry));
+        if (ha) krnio_write(DBF_LFN_WRITE, (const char*)&ea, sizeof(IndexEntry));
+    } while (ha);
 }
 
-// Building an index that doesn't fit in memory ("external sort"): sort as many records
-// as fit, write them to a file (a "run"), and go on with the next ones. Then merge the
-// runs in pairs until one is left. Example with 5 runs: 5 -> 3 -> 2 -> the index.
-Error Index::build_file(Table& t, byte field_idx, const char* filename, char* tmp,
-                        unsigned tmp_size, void (*progress)(byte pass, word done, word total)) {
-    release();
-    clear();
+// Make an index in memory over field 'field_idx', and write it to 'filename'.
+Error Index::build_file(Table& t, byte field_idx, const char* filename) {
     if (!t.is_open()) return ERR_NOT_OPEN;
-    if (field_idx >= t.field_count()) return ERR_RANGE;
-    fld = field_idx;
-    tab = &t;
-    file.name = filename;
-    base = t.record_count();
-
-    IndexEntry* buf = (IndexEntry*)tmp;
-    word cap = (word)(tmp_size / sizeof(IndexEntry));
-    word total = base;
-    if (!pg && total > cap) return ERR_FULL;     // a RAM index sorts in its storage
+    if (pg || field_idx >= t.field_count()) return ERR_RANGE;
+    begin(t, field_idx, filename);
+    if (base > capacity) return ERR_FULL;
     word off;
     byte klen = key_span(t, off);
-    Error result = ERR_FILE;
-    idx_cmd(t, "S0:", "DBFIX*");
-
-    // Pass 0: sorted runs of 'cap' records, each in a file (or, if they all
-    // fit, straight into the index file)
-    byte runs = 0;
-    word r = 0;
-    do {
-        word k = 0;
-        while (k < cap && r < total) {
-            if ((r & 31) == 0) progress(0, r, total);
-            if (t.read_record(r) != OK) goto failed;
-            make_key(t.rec_buf + off, klen, buf[k].key);
-            buf[k].rec_no = r;
-            k++;
-            r++;
-        }
-        sort(buf, k);
-        bool last = (runs == 0 && r >= total);
-        bool ok = last ? idx_create_index(t, filename, fld, k) : idx_create(t, run_name(0, runs));
-        if (ok) {
-            krnio_write(DBF_LFN_WRITE, (const char*)buf, (int)(k * sizeof(IndexEntry)));
-            ok = idx_close(t);
-        }
-        if (last) {
-            n = total;              // (a RAM index can be used even if not written)
-            return ok ? OK : ERR_FILE;
-        }
-        if (!ok) goto failed;
-        if (++runs == 100) goto failed;            // (needs over 50000 records)
-    } while (r < total);
-
-    // Merge passes: pairs of runs into one, until one is left
-    {
-        t.park();                                  // its channel is needed
-        byte g = 0, pass = 1;
-        while (runs > 1) {
-            byte out = 0;
-            for (byte i = 0; i < runs; i += 2) {
-                progress(pass, i, runs);
-                if (i + 1 == runs) {
-                    // odd one out: rename it into the next generation
-                    char* cmd = (char*)buf;
-                    strcpy(cmd, "R0:");
-                    strcat(cmd, run_name(g ^ 1, out));
-                    strcat(cmd, "=");
-                    if (idx_cmd(t, cmd, run_name(g, i))) goto failed;
-                } else {
-                    if (!(runs == 2 ? idx_create_index(t, filename, fld, total)
-                                    : idx_create(t, run_name(g ^ 1, out))))
-                        goto failed;
-                    if (!open_run(t, DBF_LFN_INDEX, g, i)) goto failed;
-                    if (!open_run(t, DBF_LFN_RUN, g, i + 1)) {
-                        krnio_close(DBF_LFN_INDEX);
-                        goto failed;
-                    }
-                    merge_streams(DBF_LFN_INDEX, DBF_LFN_RUN, nullptr, 0, nullptr, 0);
-                    krnio_close(DBF_LFN_INDEX);
-                    krnio_close(DBF_LFN_RUN);
-                    if (!idx_close(t)) goto failed;
-                    idx_cmd(t, "S0:", run_name(g, i));
-                    idx_cmd(t, "S0:", run_name(g, i + 1));
-                }
-                out++;
-            }
-            runs = out;
-            g ^= 1;
-            pass++;
-        }
+    for (word r = 0; r < base; r++) {
+        if (t.read_record(r) != OK) return ERR_FILE;
+        make_key(t.rec_buf + off, klen, entries[r].key);
+        entries[r].rec_no = r;
     }
-    n = total;
-    result = OK;
-failed:
-    idx_cmd(t, "S0:", "DBFIX*");
-    return result;
+    Idx::sort(entries, base);
+    n = base;                       // (it can be used even if it can't be written)
+    return write_ram(t, filename);
 }
 
 // Paged, before the table is saved: note the records added, and those whose key changed
@@ -1978,7 +1928,7 @@ Error Index::prepare_save(Table& t) {
 // changed records are left out, their new ones are merged in.
 Error Index::merge(Table& t, const char* filename) {
     IndexEntry* e = entries + DBF_INDEX_WINDOW;
-    sort(e, nd);
+    Idx::sort(e, nd);
     // the changed records (whose old entries are left out), sorted, in the window
     word* gone = (word*)entries;
     word ng = 0;
@@ -1993,21 +1943,21 @@ Error Index::merge(Table& t, const char* filename) {
 
     t.park();
     word total = n - ng + nd;
-    if (!idx_create_index(t, "DBFIX.TMP", fld, total)) return ERR_FILE;
+    if (!Idx::idx_create_index(t, "DBFIX.TMP", fld, total)) return ERR_FILE;
     Error result = ERR_FILE;
     if (t.seek_on(file, sizeof(IndexHeader)) == OK) {
-        merge_streams(DBF_LFN_INDEX, 0, e, nd, gone, ng);
+        merge_changes(e, nd, gone, ng);
         result = OK;
     }
     t.close_on(file);
-    if (!idx_close(t)) result = ERR_FILE;
+    if (!Idx::idx_close(t)) result = ERR_FILE;
     if (result == OK) {
-        idx_cmd(t, "S0:", filename);
+        Idx::idx_cmd(t, "S0:", filename);
         char* cmd = (char*)entries;                // (free again now)
         strcpy(cmd, "R0:");
         strcat(cmd, filename);
         strcat(cmd, "=");
-        if (idx_cmd(t, cmd, "DBFIX.TMP")) result = ERR_FILE;
+        if (Idx::idx_cmd(t, cmd, "DBFIX.TMP")) result = ERR_FILE;
     }
     if (result == OK) {
         n = total;
@@ -2026,12 +1976,17 @@ Error Index::save(Table& t, const char* filename) {
         file.name = filename;
         if (!nd && t.record_count() == base) return OK;   // nothing to change
         Error e = merge(t, filename);
-        if (e != OK) idx_cmd(t, "S0:", filename);   // don't leave a wrong one
+        if (e != OK) Idx::idx_cmd(t, "S0:", filename);   // don't leave a wrong one
         return e;
     }
-    if (!idx_create_index(t, filename, fld, n)) return ERR_FILE;
+    return write_ram(t, filename);
+}
+
+// Write an index that is in memory to its file.
+Error Index::write_ram(Table& t, const char* filename) {
+    if (!Idx::idx_create_index(t, filename, fld, n)) return ERR_FILE;
     krnio_write(DBF_LFN_WRITE, (const char*)entries, (int)(n * sizeof(IndexEntry)));
-    return idx_close(t) ? OK : ERR_FILE;
+    return Idx::idx_close(t) ? OK : ERR_FILE;
 }
 
 // The index must belong to exactly this state of the table: the number of records and
@@ -2066,6 +2021,181 @@ Error Index::load(Table& t, const char* filename) {
     if (!pg || result != OK) t.close_on(file);
     return result;
 }
+
+// ---- Building big indexes: with the rarely used parts ---------------------------
+
+#pragma code(dbf_scode)
+#pragma data(dbf_sdata)
+namespace Big {
+#include "idxtools.h"
+}
+
+// The names of the temporary files: DBFIXA0, DBFIXA1, ... DBFIXB0, ...
+static char run_nm[10] = "DBFIXA0";
+static const char* run_name(byte i) {
+    run_nm[5] = 'A' + i / 10;
+    run_nm[6] = '0' + i % 10;
+    return run_nm;
+}
+
+// One of the files being merged: a part of it is in memory
+struct Run {
+    IndexEntry* at;          // the first entry not used yet
+    IndexEntry* end;         // after the last one in memory; at == end: the file is empty
+};
+static Run runs_in[DBF_MERGE];
+
+// Get the next part of input i; 'part' entries fit. False on an error of the drive.
+static bool fill_run(byte i, IndexEntry* buf, word part) {
+    byte lfn = i ? DBF_LFN_RUN + i - 1 : DBF_LFN_INDEX;
+    word got = serial_read(lfn, (char*)buf, part * sizeof(IndexEntry));
+    runs_in[i].at = buf;
+    runs_in[i].end = buf + got / sizeof(IndexEntry);
+    // (only the end of the file is a good reason for getting less)
+    return krnio_pstatus[lfn] == KRNIO_EOF || got == part * sizeof(IndexEntry);
+}
+
+static void close_runs(byte k) {
+    while (k--) krnio_close(k ? DBF_LFN_RUN + k - 1 : DBF_LFN_INDEX);
+}
+
+// Building an index that doesn't fit in memory ("external sort"): sort as many records
+// as fit, write them to a file (a "run"), and go on with the next ones. Then merge the
+// runs, as many at a time as the drive allows (it is asked by trying), until one is left.
+// The first time only so many are merged that all others can go together at the end.
+// Example with 9 runs, 8 at a time: 2 of them into a new one; then these 8 into the index.
+Error Index::build_big(Table& t, byte field_idx, const char* filename, char* tmp,
+                       unsigned tmp_size, bool (*progress)(byte pass, word done, word total)) {
+    if (!t.is_open()) return ERR_NOT_OPEN;
+    if (!pg || field_idx >= t.field_count()) return ERR_RANGE;
+    begin(t, field_idx, filename);
+    // ('tmp' may be the memory of the window, and of the records read ahead)
+    word ahead = t.ahead_max;
+    t.ahead_max = t.ahead_n = 0;
+
+    // The end of it is for reading several records at once; it is free again for the merging
+    word extra = tmp_size >> 3;
+    char* ahead_at = t.ahead_buf;
+    t.ahead_buf = tmp + (tmp_size - extra);
+    t.ahead_max = extra / t.hdr.record_bytes;
+
+    IndexEntry* buf = (IndexEntry*)tmp;
+    word cap = (word)((tmp_size - extra) / sizeof(IndexEntry));
+    word total = base;
+    word off;
+    byte klen = key_span(t, off);
+    Error result = ERR_FILE;
+    Big::idx_cmd(t, "S0:", "DBFIX*");
+
+    // Pass 0: sorted runs of 'cap' records, each in a file (or, if they all fit,
+    // straight into the index file)
+    byte runs = 0;
+    word r = 0;
+    do {
+        word k = 0;
+        while (k < cap && r < total) {
+            if ((r & 31) == 0 && progress(0, r, total)) goto failed;
+            if (t.read_record(r) != OK) goto failed;
+            make_key(t.rec_buf + off, klen, buf[k].key);
+            buf[k].rec_no = r;
+            k++;
+            r++;
+        }
+        Big::sort(buf, k);
+        bool last = (runs == 0 && r >= total);
+        bool ok = last ? Big::idx_create_index(t, filename, fld, k) : Big::idx_create(t, run_name(runs));
+        if (ok) {
+            krnio_write(DBF_LFN_WRITE, (const char*)buf, (int)(k * sizeof(IndexEntry)));
+            ok = Big::idx_close(t);
+        }
+        if (!ok) goto failed;
+        if (last) goto done;
+        if (++runs == 100) goto failed;            // (needs over 50000 records)
+    } while (r < total);
+
+    {
+        t.park();                                  // its channel is needed
+        cap = (word)(tmp_size / sizeof(IndexEntry));
+        byte first = 0, most = DBF_MERGE, pass = 1;      // runs 'first' to 'runs' - 1 are left
+        bool final = false;
+        while (!final) {
+            byte left = runs - first;
+            byte want = left <= most ? left : (left - 2) % (most - 1) + 2;
+            byte k = 0;
+            while (k < want) {
+                byte lfn = k ? DBF_LFN_RUN + k - 1 : DBF_LFN_INDEX;
+                krnio_setnam(run_name(first + k));
+                if (!krnio_open(lfn, t.device(), lfn)) {
+                    most = k;                       // no drive, or too many for the KERNAL
+                    break;
+                }
+                k++;
+                if (t.drive_status(nullptr, 0) != 0) {
+                    close_runs(k);                  // (this one too)
+                    most = k - 1;
+                    k = 0;
+                    break;
+                }
+            }
+            // The result can need a channel that an input has now
+            final = k == left;
+            if (k && !(final ? Big::idx_create_index(t, filename, fld, total) : Big::idx_create(t, run_name(runs)))) {
+                close_runs(k);
+                most = k - 1;
+                k = 0;
+            }
+            if (k < 2) {
+                final = false;
+                if (k) { close_runs(k); goto failed; }
+                if (most < 2) goto failed;
+                continue;                           // with fewer files
+            }
+            // Memory: one part for each input, and one for the output
+            word part = cap / (k + 1);
+            IndexEntry* out = buf + k * part;
+            word on = 0, done = 0;
+            bool ok = true;
+            for (byte i = 0; i < k; i++) if (!fill_run(i, buf + i * part, part)) ok = false;
+            while (ok) {
+                Run* low = nullptr;
+                for (byte i = 0; i < k; i++) {
+                    Run* q = runs_in + i;
+                    if (q->at != q->end && (!low || Big::entry_less(*q->at, *low->at))) low = q;
+                }
+                if (low) out[on++] = *low->at++;
+                if (on == part || (!low && on)) {
+                    if (progress(pass, done, final ? total : 0)) ok = false;
+                    krnio_write(DBF_LFN_WRITE, (const char*)out, (int)(on * sizeof(IndexEntry)));
+                    done += on;
+                    on = 0;
+                }
+                if (!low) break;
+                byte i = (byte)(low - runs_in);
+                if (low->at == low->end && !fill_run(i, buf + i * part, part)) ok = false;
+            }
+            if (final && done != total) ok = false;       // (some are missing)
+            close_runs(k);
+            if (!Big::idx_close(t) || !ok) {
+                if (final) Big::idx_cmd(t, "S0:", filename);
+                goto failed;
+            }
+            while (k--) Big::idx_cmd(t, "S0:", run_name(first++));
+            runs++;
+            pass++;
+        }
+    }
+done:
+    n = total;
+    result = OK;
+failed:
+    Big::idx_cmd(t, "S0:", "DBFIX*");
+    t.ahead_buf = ahead_at;
+    t.ahead_max = ahead;
+    t.ahead_n = 0;
+    t.invalidate();
+    return result;
+}
+
 
 #pragma code(code)
 #pragma data(data)

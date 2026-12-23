@@ -30,7 +30,7 @@ argument: never rely on `-d` options, put settings in the source.
 | resident | `src/main.cpp`, `lib/soft80`, parts of `lib/dbf` | always in memory |
 | CBFILE 1 | `src/ovl_file.cpp` + `dbf_fcode` of `lib/dbf` | open, picker, .FMT reader, config, save, pack, F8 menu |
 | CBSEARCH 2 | `src/ovl_search.cpp` | F7 search, CSV export |
-| CBSTRUCT 3 | `src/ovl_struct.cpp` + `dbf_scode` | new table, modify structure |
+| CBSTRUCT 3 | `src/ovl_struct.cpp` + `dbf_scode` | new table, modify structure, building the index of a big table |
 | CBCMD 4 | `src/ovl_cmd.cpp` | dot prompt |
 | CBFONT 5 | `src/ovl_font.cpp` | once at start-up: font (copied to $DC00), start screen, reading C64BASE.CFG. 15 KB free: put start-up only code here |
 | CBFORM 6 | `src/ovl_form.cpp` | form designer |
@@ -38,8 +38,8 @@ argument: never rely on `-d` options, put settings in the source.
 `src/app.h` has the memory map, regions, shared variables and entry points.
 
     $0400-$07FF  CBCMD buffers, or the picker's list
-    $0880-$68FF  resident program; its last 1.5 KB is the stack
-    $6900-$ABFF  overlay slot (some overlays keep buffers at its end)
+    $0880-$68FF  resident program; its last 0.6 KB is the stack
+    $6900-$ABFF  overlay slot (some overlays keep buffers at its end, CBCMD its own stack)
     $AC00-$CBFF  search conditions, pool (index + table buffer)
     $CC00-$CFFF  colours            $E000-$FF3F  bitmap (under the KERNAL)
     $D000-$DFFF  under the I/O chips: search results, form layout, font
@@ -54,6 +54,9 @@ two addresses in `tools/checkcalls.py`.
 - A library function used only by overlays is still linked into the resident
   part (e.g. atol, ultoa, strrchr, find_field, signed 32 bit division). Memory
   is tight: write a small local version in the overlay.
+- The normal stack is tiny (130 bytes, 8 used). Recursion only in CBCMD, which has its own
+  (`dot_prompt()`). `#pragma stacksize` also counts the static locals; if you make it
+  smaller, measure: fill the STACK range of the .map with a pattern and look what is left.
 - Locals of non-recursive functions are static and resident. In overlays, use
   file-level statics and give them an initial value (`= 0`, `= ""`): without
   one they go to the resident bss.
@@ -61,7 +64,7 @@ two addresses in `tools/checkcalls.py`.
   makes the .prg bigger: leave zero ones uninitialised.
 - RAM under I/O is reached with `ioram_get`/`ioram_put` only.
 - Logical file numbers / secondary addresses on the table's drive: 2 table,
-  3 index, 4 write or block access, 5 config and overlays, 6 .FMT, exports and index merging,
+  3 index, 4 write or block access, 5 config and overlays, 6 .FMT and exports, 6-12 index merging,
   15 commands. The secondary address must be unique per drive too. A 1541 has
   only three data channels: `index.release()` / `table.park()` free them.
 
@@ -90,7 +93,8 @@ two addresses in `tools/checkcalls.py`.
 - `.64X`: 12 byte header, then 12 byte entries (10 byte upper case key, record
   number), sorted by key, then record number. Up to about 500 records it is kept
   in RAM; bigger ones are "paged" and READ FROM THE FILE while in use, so the
-  file must not be deleted until the table has been saved.
+  file must not be deleted until the table has been saved. The index of a big table is only
+  built when asked for: `pend_cmd = PEND_INDEX`, then `big_index()` in CBSTRUCT.
   Its version byte (INDEX_VERSION in dbf.cpp) goes up when the key format
   changes: old files are then built again, on the same field. `make_key()` is
   the only place that makes keys (`tools/chkidx.py` repeats it).
@@ -137,7 +141,9 @@ screenshots. Lessons learned:
   -pr4txtdev 0 -prtxtdev1 FILE` (written when VICE ends).
 - Not tested on real hardware yet.
 
-`tools/mkbig.py` makes tables of any size for testing paged indexes.
+`tools/mkbig.py` makes tables of any size for testing paged indexes; `data/big.dbf` (5,000
+records, on `build/c64base.d81`) is made by it. `data/games.dbf` is our own choice of 64 games,
+from `tools/mksample.py`: no GameBase64 data, and it must stay that way without permission.
 
 `checkcalls.py` accepts a call by the entry point's address, because the listing
 can name it after another overlay's function at that address.

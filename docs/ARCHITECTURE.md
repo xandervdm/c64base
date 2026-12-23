@@ -101,13 +101,15 @@ says how.
     $D000-$DFFF   4 KB    below the I/O chips: search result, form, font
     $E000-$FF3F   8 KB    the picture, below the KERNAL
 
-**It is full.** The resident part has some 100 bytes left and `CBFILE` less than 50. After
+**It is full.** The resident part has some 40 bytes left and `CBFILE` 450. After
 every build, `python3 tools/memory.py` shows what is left. Two consequences you will see
 all over the source:
 
 - **Local variables are not on a stack.** Oscar64 gives them fixed addresses, which is
   much faster on this processor, but they take up resident memory. Overlays therefore use
-  variables of the file (`static char line[96] = "";`) for anything big.
+  variables of the file (`static char line[96] = "";`) for anything big. Only functions that
+  call themselves use a real stack. That is the command line with its brackets inside brackets, so
+  `CBCMD` brings its own stack, and the rest of the program has a very small one.
 - **A library function that only one overlay uses is still resident.** That is why some
   overlays have their own little version of `atol` or `strncmp`.
 
@@ -174,10 +176,16 @@ between deleting and renaming, when the data is in `DBFSAVE.TMP`. Then the index
 
 ### ... you open a big table
 
-Its index has more entries than the memory holds. `Index::build_file()` sorts as many
-records as fit, writes them to a temporary file, and goes on with the next ones. Then it
-merges the files two by two until one is left, the `.64X` file. From then on the index is
+Its index has more entries than the memory holds, and making it takes minutes. So the table is
+shown in the order of its records, until F5 is pressed. Then the main loop calls `big_index()` in
+`CBSTRUCT` (`CBFILE` has no room for it), and `Index::build_big()` sorts as many records as fit,
+writes them to a temporary file, and goes on with the next ones. Then it merges these files, up
+to eight at once, until one is left, the `.64X` file. From then on the index is
 read from that file, 64 entries at a time.
+
+Most drives can't jump to a place in a file. `read_record()` therefore reads many records at once
+when going back, into memory that is free as long as there are few changes, and
+`browse_update()` reads the records of a page in the order they have in the file.
 
 ### ... you search
 

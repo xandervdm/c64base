@@ -56,6 +56,8 @@ extern char     fd_max_open;     // most channels that were open at a time
 // The program asked a channel for data that had given its last byte or an error already. A
 // 1541 has closed it by then, and the C64 can wait for ever. Every test checks this.
 extern unsigned fd_hangs;
+// So many files can be open at the same time, besides the command channel
+extern char fd_channels;
 #define HANGS fd_hangs
 
 #pragma compile("fakedrive.cpp")

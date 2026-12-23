@@ -34,6 +34,7 @@ public:
     static char box_char(byte part, bool double_line);
     static void scroll_up(byte top_row = 0, byte bottom_row = 24);
     static byte poll_key() { return KEY_NONE; }
+    static bool key_waiting() { return false; }
     static byte get_key();                    // the next key of the test
     static byte main_key();                   // the same for the main loop: KEY_NONE at the end
     static byte input(byte col, byte row, byte width, char* buf, byte maxlen);

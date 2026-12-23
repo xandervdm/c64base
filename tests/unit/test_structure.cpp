@@ -1,10 +1,10 @@
-// run.py: -dFD_ARENA=4500 -dPOOL_BYTES_OVERRIDE=1000
+// run.py: -dFD_ARENA=4300 -dPOOL_BYTES_OVERRIDE=1000
 // The structure editor: a new table (F8 N) and changing the fields of the open one (F8 M).
 #define IMG_SIZE 1000
 #include "apptest.h"
 #include "makedbf.h"
 #include "peopletable.h"
-#pragma compile("ovl_struct.cpp")
+#pragma compile("ovl_struct_ui.cpp")
 static byte menu_does, saves;
 bool startup_open() { return false; } bool confirm_discard() { return true; } void cmd_save() {} void cmd_search() {} void run_search() {} void cmd_export() {}
 void cmd_menu() { pend_cmd = menu_does; } void design_form() {} void dot_prompt() {} void load_form() {}
@@ -59,7 +59,7 @@ __noinline static void modify(void) {
     SECTION("values that don't fit"); setup(); TYPE("{F8}{RET}{RET}{RET}5{RET}{F6}y{RET}"); EQ(table.record_count(), 4); STR(val(0, 0), "Name3"); CHECK(fld(0, "NAME", 'C', 5, 0));
     SECTION("to another type and back"); setup(); TYPE("{F8}{DOWN}{DOWN}{RET}{RET}c{RET}9{RET}{DOWN}{RET}{RET}c{RET}{RET}{F6}y"); EQ(table.record_count(), 4); CHECK(fld(2, "AMT", 'C', 9, 0)); STR(val(1, 2), "1.50"); TYPE("{F8}{DOWN}{DOWN}{RET}{RET}n{RET}7{RET}2{RET}{DOWN}{RET}{RET}d{RET}{F6}y"); CHECK(fld(2, "AMT", 'N', 7, 2)); CHECK(fld(3, "DAY", 'D', 8, 0)); STR(val(1, 2), "1.50"); { static char d[12]; table.read_record(1); table.format_field(3, d); STR(d, "01/02/1990"); }
     SECTION("a memo field"); setup(); TYPE("{F8}{DOWN}{RET}{CLR}notes{RET}{RET}{F6}y"); CHECK(fld(1, "NOTES", 'M', 10, 0)); EQ(table.record_count(), 4);
-    SECTION("disk full, protected, unreadable: nothing is lost"); setup(); { byte b = saves; FakeFile* g = fd_find("A.DBF"); fd_quota = g->len + 100; TYPE("{F8}{RET}{CLR}z{RET}{RET}{RET}{F6}y{RET}"); fd_quota = 4500; EQ(saves, b + 1); EQ(table.record_count(), 4); CHECK(fld(0, "NAME", 'C', 10, 0)); STR(val(3, 0), "Name36"); EQ(fd_count(), 1);
+    SECTION("disk full, protected, unreadable: nothing is lost"); setup(); { byte b = saves; FakeFile* g = fd_find("A.DBF"); fd_quota = g->len + 100; TYPE("{F8}{RET}{CLR}z{RET}{RET}{RET}{F6}y{RET}"); fd_quota = 4300; EQ(saves, b + 1); EQ(table.record_count(), 4); CHECK(fld(0, "NAME", 'C', 10, 0)); STR(val(3, 0), "Name36"); EQ(fd_count(), 1);
     fd_protected = true; TYPE("{F8}{RET}{CLR}z{RET}{RET}{RET}{F6}y{RET}"); fd_protected = false; EQ(table.record_count(), 4); CHECK(fld(0, "NAME", 'C', 10, 0)); STR(val(3, 0), "Name36"); EQ(fd_count(), 1); }
     EQ(fd_open_channels(), 2);
 }

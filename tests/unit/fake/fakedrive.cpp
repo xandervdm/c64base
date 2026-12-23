@@ -42,6 +42,7 @@ struct Chan {
     bool ended;              // gave its last byte, or an error: the drive has closed it
 };
 unsigned fd_hangs;
+char fd_channels = 15;
 static Chan chans[16];
 static const char* nam;
 static char in_ch;
@@ -355,8 +356,13 @@ bool fk_open(char fnum, char device, char channel) {
     c.writing = false;
     char n = 0;
     for (char i = 0; i < 16; i++) if (chans[i].open && chans[i].sa != 15) n++;
-    if (n > fd_max_open) fd_max_open = n;
     if (channel == 15) return true;
+    if (n > fd_channels) {
+        set_status(device, "70,NO CHANNEL,00,00");
+        c.sa = 99;
+        return true;
+    }
+    if (n > fd_max_open) fd_max_open = n;
     if (nam[0] == '$') { directory(device); c.sa = 98; set_status(device, "00, OK,00,00"); return true; }
     if (nam[0] == '#') { set_status(device, "00, OK,00,00"); return true; }
 

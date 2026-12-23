@@ -11,7 +11,6 @@ static const MF f[] = {{"NAME", 'C', 8, 0}, {"AMT", 'N', 8, 2}, {"DAY", 'D', 8, 
 static const char* const recs[][5] = {{"Smith", "10.00", "20200214", "T", "1"}, {"Jones", "-2.50", "19991231", "F", "2"},
     {"smithy", "0.05", "", "?", "3"}, {"Brown", "1000.00", "20210101", "T", "4"}, {"", "", "20200301", "F", ""}, {"Adams", "3.33", "20200229", "Y", "6"}};
 static const byte RN = 6;
-static void nothing(byte, word, word) {}
 static void setup(void) {
     fd_reset();
     m_begin(f, 5, RN);
@@ -29,7 +28,7 @@ static void setup(void) {
     EQ(table.open("T.DBF"), Dbf::OK);
     index.set_storage((Dbf::IndexEntry*)pool, 40);
     table.attach_work_buffer(pool + 480, POOL_BYTES - 480);
-    index.build_file(table, 0, "T.64X", pool, 480, nothing);
+    index.build_file(table, 0, "T.64X");
     have_index = true; use_index = false;
     ovl_there = 1 << OVL_CMD;
     pos = 0;

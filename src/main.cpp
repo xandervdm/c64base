@@ -81,6 +81,7 @@ byte cfg_dev;
 // on the screen now.
 static word browse_top;
 static word drawn_sel;
+byte first_field;
 
 static const byte BROWSE_HDR = 2;
 static const byte BROWSE_ROW = 4;   // first data row
@@ -171,13 +172,10 @@ static byte load_overlay(byte id, byte dev) {
 
         // a program file starts with its load address: must be the slot
         word addr = 0;
-        bool ok = krnio_read(LFN_OVERLAY, (char*)&addr, 2) == 2 && addr == OVL_START;
-        if (ok && krnio_chkin(LFN_OVERLAY)) {
-            // One read loop on an open channel: re-selecting the channel per
-            // block would cost serial bus commands. Progress every 512 bytes.
+        bool ok = Dbf::serial_read(LFN_OVERLAY, (char*)&addr, 2) == 2 && addr == OVL_START;
+        if (ok) {
             char* dst = (char*)OVL_START;
-            word got = 0;
-            const word room = OVL_END - OVL_START;
+            word got = 0, n, k;
             // "Loading search from drive 9...  0.0 KB": text once, then the number
             strcpy(last_msg, "Loading ");
             strcat(last_msg, overlay_title(id));
@@ -187,21 +185,17 @@ static byte load_overlay(byte id, byte dev) {
             C::print_field(1, ROW_MSG, last_msg, 78);
             byte num_x = (byte)strlen(last_msg) + 2;
             char num[8];
-            for (;;) {
-                char c = krnio_chrin();
-                byte st = *(volatile byte*)0x90;     // KERNAL I/O status
-                if (st & 0xBF) break;                // error other than end of file
-                if (got < room) dst[got++] = c;
-                if (st & 0x40) break;                // end of file
-                if ((got & 511) == 0) {
-                    utoa(got / 1024, num, 10);
-                    strcat(num, got & 512 ? ".5 KB" : ".0 KB");
-                    C::print_at(num_x, ROW_MSG, num);
-                }
-            }
-            krnio_clrchn();
+            do {
+                k = OVL_END - OVL_START - got;
+                if (k > 512) k = 512;
+                n = Dbf::serial_read(LFN_OVERLAY, dst + got, k);
+                got += n;
+                utoa(got / 1024, num, 10);
+                strcat(num, got & 512 ? ".5 KB" : ".0 KB");
+                C::print_at(num_x, ROW_MSG, num);
+            } while (n == k && got < OVL_END - OVL_START);
             krnio_close(LFN_OVERLAY);
-            if (got < sizeof(build_stamp)) return 0;
+            if (krnio_pstatus[LFN_OVERLAY] != KRNIO_EOF) return 0;      // an error of the drive
             return memcmp((const char*)OVL_START, build_stamp, sizeof(build_stamp)) == 0 ? 1 : 2;
         }
         krnio_close(LFN_OVERLAY);
@@ -344,10 +338,10 @@ void message2(const char* a, const char* b, byte fg) {
 void help_bar(byte mode) {
     C::set_attr(0, ROW_HELP, 80, COL_BAR_FG, mode == 2 ? COL_SPEC_BG : COL_BAR_BG);
     C::print_field(0, ROW_HELP,
-        mode == 1 ? " RETURN/\x18\x19 Next/previous field   SHIFT+RETURN Keep record   RUN/STOP Cancel" :
-        mode == 2 ? " SEARCH: type conditions   SHIFT+RETURN Search   F7 Clear all   RUN/STOP Cancel" :
-                    filtered ? "RET Edit F1 Find F2 Add F3 View F4 Del F5 Order F7 Search  STOP Show all"
-                             : "RET Edit F1 Find F2 Add F3 View F4 Del F5 Order F6 Save F7 Search F8 Menu . Cmd",
+        mode == 1 ? " RETURN/\x18\x19-Next/previous field   SHIFT+RETURN-Keep record   RUN/STOP-Cancel" :
+        mode == 2 ? " SEARCH: type conditions   SHIFT+RETURN-Search   F7-Clear all   RUN/STOP-Cancel" :
+                    filtered ? "RET-Edit F1-Find F2-Add F3-View F4-Del F5-Sort F7-Search  STOP-Show all"
+                             : "RET-Edit F1-Find F2-Add F3-View F4-Del F5-Sort F6-Save F7-Search F8-Menu DOT-Cmd",
         80);
 }
 
@@ -369,8 +363,8 @@ static void bar_text(byte col, const char* s, byte w) {
 
 // The right end of the title bar: the view, or the state of the record
 static void badge(const char* s, byte fg, byte bg) {
-    C::set_attr(70, ROW_TITLE, 10, fg, bg);
-    C::print_field(71, ROW_TITLE, s, 9);
+    C::set_attr(72, ROW_TITLE, 8, fg, bg);
+    C::print_field(73, ROW_TITLE, s, 7);
 }
 
 // Name, position, order, and how the records are read: RAM (all in memory), SEEK (the
@@ -379,10 +373,10 @@ void title_bar() {
     // the whole line is made in buf and printed once, so it doesn't flicker
     memset(buf, ' ', 80);
     buf[80] = 0;
-    buf[10] = buf[26] = buf[44] = buf[62] = buf[69] = 0xB3;
+    buf[13] = buf[29] = buf[47] = buf[64] = buf[71] = 0xB3;
     char* t = buf + 100;
 
-    bar_text(1, "C64 BASE", 8);
+    bar_text(0, "C64 BASE " APP_VERSION, 12);
     t[0] = 0;
     if (dbf_device != DEVICE) {
         utoa(dbf_device, t, 10);
@@ -390,7 +384,7 @@ void title_bar() {
     }
     name_to_ascii(t + strlen(t), dbf_name);
     if (table.modified()) strcat(t, "*");
-    bar_text(12, t, 14);
+    bar_text(15, t, 14);
 
     word n = total(), of = table.record_count();
     strcpy(t, "Rec ");
@@ -399,15 +393,15 @@ void title_bar() {
     else strcat(t, "-");
     strcat(t, "/");
     utoa(of, t + strlen(t), 10);
-    bar_text(28, t, 16);                         // "Rec 10001/10001"
+    bar_text(31, t, 16);                         // "Rec 10001/10001"
 
-    bar_text(46, use_index ? "Order" : "Order natural", 16);
-    if (use_index) bar_text(52, table.field(index.field()).name, 10);
-    bar_text(64, table.cached() ? "RAM" : table.fast_seek() ? "SEEK" : "DISK", 4);
+    bar_text(49, use_index ? "Sort" : "Sort natural", 15);
+    if (use_index) bar_text(54, table.field(index.field()).name, 10);
+    bar_text(66, table.cached() ? "RAM" : table.fast_seek() ? "SEEK" : "DISK", 4);
 
     C::set_attr(0, ROW_TITLE, 80, COL_BAR_FG, filtered ? COL_SPEC_BG : COL_BAR_BG);
-    C::print_field(0, ROW_TITLE, buf, 70);
-    C::print_field(70, ROW_TITLE, browse_mode ? " BROWSE" : " FORM", 10);
+    C::print_field(0, ROW_TITLE, buf, 72);
+    C::print_field(72, ROW_TITLE, browse_mode ? " BROWSE" : " FORM", 8);
 }
 
 // Everything between the title and the message line.
@@ -598,13 +592,9 @@ static void browse_frame() {
     drawn_top = 0xFFFF;
 }
 
-// Show the record at position p in screen row 'row'; past the end the row is cleared.
-static void browse_row(word p, byte row) {
-    if (p >= total()) {
-        C::clear_rect(0, row, 80, 1);
-        return;
-    }
-    table.read_record(rec_at(p));
+// Show record 'rec' in screen row 'row'.
+static void browse_row(word rec, byte row) {
+    table.read_record(rec);
     C::put_at(0, row, table.is_deleted() ? '*' : ' ');
     for (byte c = 0; c < num_cols; c++) {
         table.format_field(col_field[c], buf);
@@ -647,11 +637,31 @@ static void browse_update() {
     browse_top = pos - pos % BROWSE_N;
 
     if (browse_top != drawn_top) {
+        // A table in memory is quick. Else empty the page first and show the highlight, so it
+        // is clear what goes on; and read the records in the order they have in the file:
+        // that takes one sweep, where jumping around could mean one for each record.
+        bool slow = !table.cached();
+        word recs[BROWSE_N];
+        byte n = 0;
         for (byte i = 0; i < BROWSE_N; i++) {
+            word p = browse_top + i;
             C::set_attr(0, BROWSE_ROW + i, 80, COL_FG, COL_BG);
-            browse_row(browse_top + i, BROWSE_ROW + i);
+            if (p < total()) { recs[n] = rec_at(p); n++; }
+            if (slow || p >= total()) C::clear_rect(0, BROWSE_ROW + i, 80, 1);
         }
+        if (slow) { browse_select(pos, true); page_indicator(); }
         drawn_top = browse_top;
+        for (byte done = 0; done < n; done++) {
+            // Another key is waiting: this page may not be wanted any more
+            if (slow && C::key_waiting()) { drawn_top = 0xFFFF; break; }
+            byte low = done;
+            if (slow) {
+                low = 0;
+                for (byte i = 1; i < n; i++) if (recs[i] < recs[low]) low = i;
+            }
+            browse_row(recs[low], BROWSE_ROW + low);
+            recs[low] = 0xFFFF;
+        }
     } else {
         browse_select(drawn_sel, false);
     }
@@ -828,63 +838,6 @@ static void cmd_delete() {
                 : "Recalled", COL_DIM);
 }
 
-// F1: jump to a value in the index field.
-static void cmd_find() {
-    if (!total()) return;
-    if (!use_index) {
-        message("Find needs the index order (F5)");
-        return;
-    }
-    C::clear_rect(0, ROW_MSG, 80, 1);
-    C::set_attr(0, ROW_MSG, 80, COL_MSG, COL_BG);
-    strcpy(buf, "Find ");
-    strcat(buf, table.field(index.field()).name);
-    strcat(buf, ":");
-    C::print_at(1, ROW_MSG, buf);
-    byte x = (byte)strlen(buf) + 2;
-    if (x & 1) x++;
-    C::set_attr(x, ROW_MSG, 24, COL_FIELD_FG, COL_FIELD_BG);
-
-    char key[DBF_KEY_LEN + 1];
-    key[0] = 0;
-    byte k = C::input(x, ROW_MSG, 24, key, DBF_KEY_LEN);
-    if (k != KEY_ENTER || !key[0]) {
-        message("");
-        return;
-    }
-    // Text: by its first characters (a date too, by its year). Other values
-    // are put into the record buffer, to look for what the field would hold.
-    bool exact = false;
-    word p = 0;
-    char type = table.field(index.field()).type;
-    if (type == 'C' || (type == 'D' && strlen(key) == 4)) {
-        p = index.find(key, exact);
-    } else {
-        table.new_record();
-        bool ok = table.set_field_text(index.field(), key) == Dbf::OK;
-        if (ok) p = index.find_value(table, exact);
-        table.invalidate();
-        if (!ok) {
-            message("Not a value for this field", COL_ERR);
-            return;
-        }
-    }
-    if (p >= index.count()) p = index.count() - 1;
-    if (filtered) {
-        // the first search result at or after that index position (the
-        // results are in index order)
-        word lo = 0, hi = result_count;
-        while (lo < hi) {
-            word mid = (lo + hi) >> 1;
-            if (index.position_of(result_get(mid)) < p) lo = mid + 1; else hi = mid;
-        }
-        pos = lo < result_count ? lo : result_count - 1;
-    } else {
-        pos = p;
-    }
-    message(exact ? "Found" : "Not found - showing nearest");
-}
-
 // Leave the program: back to BASIC, as after switching on.
 static void quit() {
     // only unsaved changes need the file overlay (to offer saving them)
@@ -942,7 +895,12 @@ int main() {
     else  { title_bar(); help_bar(); }
 
     for (;;) {
-        byte k = C::get_key();
+        byte k = C::poll_key();
+        if (k == KEY_NONE) {
+            // Drawing a page stops when a key is pressed; finish it if that did nothing
+            if (browse_mode && drawn_top == 0xFFFF && total()) refresh();
+            continue;
+        }
         bool open = table.is_open();
         word t = total();
         bool down  = browse_mode ? (k == KEY_DOWN) : (k == KEY_DOWN || k == KEY_RIGHT);
@@ -978,7 +936,10 @@ int main() {
         } else if (k == KEY_F4) {
             if (open) cmd_delete();
         } else if (k == KEY_F1) {
-            if (open) cmd_find();
+            // (it is in two overlays, so that one with it is nearly always there)
+            if (!open) continue;
+            if (ovl_current == OVL_SEARCH) find_in_search();
+            else if (use_overlay(OVL_FILE)) find_in_file();
         } else if (k == KEY_F3) {
             browse_mode = !browse_mode;
             redraw_all();
@@ -992,8 +953,8 @@ int main() {
                 if (pos >= total()) pos = 0;
                 drawn_top = 0xFFFF;
                 message(use_index ? "Index order" : "Natural (record number) order", COL_DIM);
-            } else {
-                message("No index");
+            } else if (open) {
+                pend_cmd = PEND_INDEX;            // a big table: there is none until now
             }
         } else if (k == KEY_F6) {
             if (open && use_overlay(OVL_FILE)) cmd_save();
@@ -1002,7 +963,7 @@ int main() {
         } else if (k == KEY_F8) {
             if (use_overlay(OVL_FILE)) cmd_menu();
             byte c = pend_cmd;
-            pend_cmd = PEND_NONE;
+            if (c != PEND_INDEX) pend_cmd = PEND_NONE;
             if (c == PEND_EXPORT) {               // X: in the search overlay
                 if (use_overlay(OVL_SEARCH)) cmd_export();
             } else if (c == PEND_FORM) {          // F: the form designer
@@ -1012,7 +973,7 @@ int main() {
                     browse_mode = false;
                     redraw_all();
                 }
-            } else if (c) {                       // N / M: needs the design overlay
+            } else if (c && c != PEND_INDEX) {    // N / M: needs the design overlay
                 if (use_overlay(OVL_STRUCT) &&
                     (c == PEND_NEW ? design_new() : design_modify()) &&
                     use_overlay(OVL_FILE))
@@ -1034,6 +995,10 @@ int main() {
             }
         } else {
             continue;
+        }
+        if (pend_cmd == PEND_INDEX) {             // build the index of a big table
+            pend_cmd = PEND_NONE;
+            if (use_overlay(OVL_STRUCT)) big_index();
         }
         refresh();
     }

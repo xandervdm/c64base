@@ -80,7 +80,12 @@
 #define DBF_LFN_WRITE    4
 #endif
 #ifndef DBF_LFN_RUN
-#define DBF_LFN_RUN      6         // second input while merging a big index
+#define DBF_LFN_RUN      6         // to 12: more inputs while merging a big index
+#endif
+// How many files a big index is merged from at once: 2 to 8 (the KERNAL can have 10 open).
+// With a drive that allows less, it takes less.
+#ifndef DBF_MERGE
+#define DBF_MERGE        8
 #endif
 #ifndef DBF_LFN_CMD2
 #define DBF_LFN_CMD2     14        // command channel of a second drive (save elsewhere)
@@ -154,6 +159,10 @@ struct Reader {
     byte          ch;
     bool          is_open;
 };
+
+// Read up to n bytes from the open file lfn, fast; returns how many there were. dst nullptr:
+// throw them away. krnio_pstatus[lfn] is KRNIO_EOF after the last byte of the file.
+word serial_read(byte lfn, char* dst, word n);
 
 struct IndexEntry {
     char key[DBF_KEY_LEN];
@@ -317,6 +326,10 @@ public:
     // reason is in last_status(). (read_record() returns ERR_FILE then.)
     bool          read_failed;
 
+    // Records read ahead (see read_ahead_on()): how many there are, and room for how many
+    word          ahead_n, ahead_max;
+    char*         ahead_buf;
+
 private:
     bool          opened;
     bool          can_position;
@@ -327,6 +340,7 @@ private:
     char*         work_buf;
     unsigned      work_size;
     bool          in_cache;
+    word          ahead_first;          // number of the first record read ahead
     bool          dirty;
     word          slot_count;  // change slots in use (when not cached)
     word          slot_max;
@@ -342,7 +356,9 @@ private:
     bool  open_on(Reader& r);
     bool  try_position(Reader& r, unsigned long pos);
     char* slot_data(word slot) const;
+    void  read_ahead_on();
     int   find_slot(word rec_no) const;
+    bool  fetch(word first, word cnt, char* to);
     byte  read_status_on(byte lfn);
     byte  command_on(byte lfn, const char* cmd);
     Error write_file(byte lfn, bool pack);
@@ -371,15 +387,18 @@ public:
     word  max_entries() const;
     bool  paged() const;
 
-    // Build an index over field 'field_idx' and write it to 'filename' (which
-    // must stay valid: a paged index reads it later). In RAM: sorted in the
-    // storage ('tmp' must be it); ERR_FULL if the table has more records than
-    // the capacity. Paged: runs of records are sorted in 'tmp' (as large as
-    // possible) and merged through temporary files. 'progress' (required; it
-    // may do nothing) gets pass 0 while reading the records, then the merge
-    // passes.
-    Error build_file(Table& t, byte field_idx, const char* filename, char* tmp,
-                     unsigned tmp_size, void (*progress)(byte pass, word done, word total));
+    // Build an index in RAM over field 'field_idx' and write it to 'filename'. ERR_FULL if
+    // the table has more records than the capacity. ERR_FILE if the file can't be written:
+    // the index in RAM is all right then, if count() is the number of records.
+    Error build_file(Table& t, byte field_idx, const char* filename);
+    // The same for a paged index ('filename' must stay valid: it is read later). Parts of
+    // the index are sorted in 'tmp' (as large as possible; it may be the memory of the index
+    // and of the table's work buffer, if there are no unsaved changes) and merged through
+    // temporary files. 'progress' (required; it may do nothing) gets pass 0 while the
+    // records are read, then the merge passes; total can be 0 there. True: stop.
+    // This is in dbf_scode, everything else about indexes in dbf_fcode or resident.
+    Error build_big(Table& t, byte field_idx, const char* filename, char* tmp,
+                    unsigned tmp_size, bool (*progress)(byte pass, word done, word total));
     // Paged: call before saving the table (on the same drive, not packing):
     // notes the records added or whose key changed. ERR_FULL if there are too
     // many: build_file() again after saving instead.
@@ -424,7 +443,8 @@ private:
     word        nd;         // notes: changed or added records with their new keys
 
     bool  in_ram(word p) const;
-    void  sort(IndexEntry* e, word cnt);
+    void  begin(Table& t, byte f, const char* filename);
+    Error write_ram(Table& t, const char* filename);
     byte  key_span(Table& t, word& off) const;
     void  make_key(const char* src, byte klen, char* key) const;
     void  original_key(word rec, char* key);

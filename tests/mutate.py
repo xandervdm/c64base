@@ -12,11 +12,11 @@ import concurrent.futures, os, random, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTS = {
-    'lib/dbf/dbf.cpp': 'test_dates test_fields test_index test_struct test_table test_faults',
+    'lib/dbf/dbf.cpp': 'test_dates test_fields test_merge test_index test_bigindex test_struct test_table test_faults',
     'lib/soft80/soft80.cpp': 'test_soft80 test_edit',
     'src/main.cpp': 'test_edit test_randomkeys test_search test_cmd test_designer test_pack test_menu',
     'src/ovl_cmd.cpp': 'test_expr test_cmd test_change test_listfile test_prompt',
-    'src/ovl_search.cpp': 'test_search test_searchorder',
+    'src/ovl_search.cpp': 'test_search test_searchorder test_export',
     'src/ovl_struct.cpp': 'test_structure',
     'src/ovl_form.cpp': 'test_designer test_randomform',
     'src/ovl_file.cpp': 'test_open test_picker test_save test_pack test_menu test_formread',

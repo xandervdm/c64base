@@ -18,13 +18,14 @@ src/ovl_form.cpp         overlay CBFORM: the form designer (writes .FMT files)
 src/soft80_build.cpp     compiles the soft80 library with this app's options
 src/ovl_font.cpp         overlay CBFONT: font, start screen, settings; loaded once at start-up
 src/logo.h               the title's letters, made by tools/mklogo.py
-src/ovl_struct.cpp       overlay CBSTRUCT: new table, modify structure
+src/find.h               F1 Find, part of both CBFILE and CBSEARCH
+src/ovl_struct.cpp       overlay CBSTRUCT: new table, modify structure, index of a big table
 src/ovl_cmd.cpp          overlay CBCMD: dBASE style dot prompt (LIST, REPLACE ...)
 lib/soft80/              reusable 80 column console library
 lib/dbf/                 reusable dBASE III + .64X index library
 tools/mkfont.py          generates lib/soft80/soft80_font.h (glyphs as ASCII art)
 tools/mksample.py        generates the sample tables in data/
-tools/mkbig.py           generates a big test table (default 10,000 records)
+tools/mkbig.py           generates a big test table (default 5,000 records)
 tools/checkcalls.py      after a build: finds resident code calling into an overlay
 tools/memory.py          after a build: bytes left in the resident part and each overlay
 tools/chkidx.py          checks a .64X index against its table
@@ -35,18 +36,21 @@ CLAUDE.md, AGENTS.md     notes for AI coding assistants (and new developers)
 data/customer.dbf        sample table: 40 customers
 data/customer.fmt        a form for it (dBASE III format file)
 data/collect.dbf         sample table: 21 items of a C64 hardware collection
+data/games.dbf           sample table: 64 well-known C64 games
+data/big.dbf             test table: 5,000 invented people (too big for a .d64; it is on
+                         build/c64base.d81)
 MANUAL.md                for users; docs/C64-BASE-Manual.pdf is made from it (tools/mkmanual.py)
 docs/ARCHITECTURE.md     how the program works: read this first if you want to change it
 LICENSE, THIRD-PARTY.md  licences (licenses/ has the GPL text)
-build/c64base.d64        disk with the program, its overlays and both sample tables
+build/c64base.d64        disk with the program, its overlays and the sample tables
 ```
 
 ## Build and run
 
 ```
-./build.sh          # build/c64base.prg + build/c64base.d64
+./build.sh          # build/c64base.prg, .d64 and .d81
 ./build.sh run      # ... and start VICE
-./build.sh test     # test everything (about 5 minutes)
+./build.sh test     # test everything (about 8 minutes)
 ./build.sh release  # ... and pack build/c64base-VERSION.zip
 ./build.sh font     # after editing glyphs in tools/mkfont.py
 ./build.sh sample   # recreate the sample tables in data/
@@ -358,17 +362,20 @@ tables can have up to 65,000 records. On a drive with the `P` command (SD2IEC,
 and probably CMD drives and the Ultimate's IEC drive) Find and index order
 read only what they need. Drives without it (stock 1541/1571/1581, disk
 images on Pi1541) can only reach a place in a file by reading from the start,
-so there a big table opens in natural order; F5 still switches to index order,
-but each jump can take minutes on a real drive.
+so there a big table opens in natural order. F5 still switches to index order.
 
-- **Building** the index of a big table (the first time it's opened, or after
-  P Pack) reads every record once and sorts them in runs of about 600, which
-  are merged through temporary files (`DBFIXA00`, ...) on the table's drive.
-  The status line shows the progress. The drive needs room for about twice
-  the index's size (12 bytes per record) while this runs. 10,000 records take
-  a few minutes in VICE with warp; expect much longer on a real drive with the
-  stock KERNAL. If it's interrupted, the temporary files are removed the next
-  time.
+- **Building** the index of a big table takes minutes, so it isn't done when the table is
+  opened, but the first time you press F5 (RUN/STOP cancels). Every record is read once
+  and sorted in runs of about 540, which are merged through temporary files (`DBFIXA0`,
+  ...) on the table's drive, up to 8 at a time, or as many as the drive can have open.
+  The drive needs room for about twice the index's size (12 bytes per record) while this
+  runs. If it's interrupted, the temporary files are removed the next time. The 5,000 records
+  of `data/big.dbf` take about 1.5 minutes from a VICE folder without the slow bus
+  emulation; 700 records on a (emulated) stock 1541 take about 3 minutes.
+- **Going back** without the `P` command: the records around the current one are kept in
+  the part of the work buffer that isn't used for changes, so only one page in three or four
+  has to read the file from the start. A page in index order is read in one sweep through
+  the file. A page is not drawn to the end if you press the next key already.
 - **Editing**: until you save, a record whose indexed field you change keeps
   its place in index order, and new records are listed after the others (in
   the order they were added). Find doesn't see the new values yet.
@@ -405,9 +412,9 @@ big for the memory map.
 |---|---|
 | `$0400-$07FF` | `CBCMD`'s command line, history and working buffers (the C64's own text screen, unused by the 80 column display) |
 | `$0801-$087F` | start-up code |
-| `$0880-$68FF` | resident program (code, data, bss, 1.5K stack); about 0.1 KB still free |
+| `$0880-$68FF` | resident program (code, data, bss, 0.6K stack); some 40 bytes still free |
 | `$0400-$07FF` | (also) the file picker's list |
-| `$6900-$ABFF` | overlay slot (16.75 KB): `CBFILE`, `CBSEARCH`, `CBSTRUCT`, `CBCMD`, `CBFORM` or `CBFONT`, loaded when needed (`CBSTRUCT` keeps its field list and a record buffer in `$A580-$ABFF`, `CBFORM` its design and `CBSEARCH` its matches in `$A400-$ABFF`) |
+| `$6900-$ABFF` | overlay slot (16.75 KB): `CBFILE`, `CBSEARCH`, `CBSTRUCT`, `CBCMD`, `CBFORM` or `CBFONT`, loaded when needed (`CBCMD` has its own stack in `$A740-$ABFF`; `CBSTRUCT` keeps its field list and a record buffer in `$A580-$ABFF`, `CBFORM` its design and `CBSEARCH` its matches in `$A400-$ABFF`) |
 | `$AC00-$CBFF` | search conditions + 7 KB pool shared by the index (a small table's index, or a big one's window and notes) and the table work buffer (the rest) |
 | `$CC00-$CFE7` | Soft80 colour matrix |
 | `$D000-$D7FF` | RAM under the I/O chips: search results (up to 1,024 matches) |
@@ -457,10 +464,10 @@ repeats the options before including `soft80.cpp` (see `src/soft80_build.cpp`).
 structure with `create`, `restructure`, `Dbf::check_field`,
 `Dbf::record_length`) and `Dbf::Index` (`build_file`, `save`, `load`,
 `find`, `rec_no`, `position_of`, `update`; for big tables `set_storage(...,
-paged = true)` and `prepare_save` before saving). Uses only KERNAL I/O, so it should also work on Oscar64's C128 and
+paged = true)`, `build_big` and `prepare_save` before saving). Uses only KERNAL I/O, so it should also work on Oscar64's C128 and
 Plus/4 targets (untested). Its rarely used parts (open, save, index
 build/load/save) are in the sections `dbf_fcode`/`dbf_fdata`, and the
-structure functions in `dbf_scode`/`dbf_sdata`. The program must place them in
+structure functions and `build_big` in `dbf_scode`/`dbf_sdata`. The program must place them in
 a region: its main region, or overlays as this app does. Limits are `#define`s in `dbf.h` (`DBF_MAX_FIELDS`,
 `DBF_MAX_RECORD`, `DBF_KEY_LEN`, logical file numbers).
 
@@ -470,12 +477,9 @@ static Dbf::IndexEntry mem[500];
 static Dbf::Index idx(mem, 500);
 char value[256];
 
-static void show_progress(byte pass, word done, word total) {}
-
 if (t.open("CUSTOMER.DBF", 8) == Dbf::OK) {
     if (idx.load(t, "CUSTOMER.64X") != Dbf::OK)
-        idx.build_file(t, t.find_field("LASTNAME"), "CUSTOMER.64X",
-                       (char*)mem, sizeof(mem), show_progress);
+        idx.build_file(t, t.find_field("LASTNAME"), "CUSTOMER.64X");
     bool exact;
     word pos = idx.find("SMI", exact);
     t.read_record(idx.rec_no(pos));

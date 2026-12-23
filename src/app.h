@@ -42,7 +42,7 @@
 // is allocated while the program runs.
 #pragma region(main, 0x0880, 0x6900, , , {code, data, bss, heap, stack})
 #pragma heapsize(0)
-#pragma stacksize(1536)
+#pragma stacksize(656)
 
 // All overlays are made to run at the same address, so only one can be in memory.
 // "overlay(cbfile, 1)" gives the file name CBFILE and the bank number 1 (just a label;
@@ -78,7 +78,10 @@
 #pragma section(ostamp4, 0)
 #pragma section(ocode4, 0)
 #pragma section(odata4, 0)
-#pragma region(ovl4, 0x6900, 0xac00, , 4, {ostamp4, ocode4, odata4})
+#pragma region(ovl4, 0x6900, 0xa740, , 4, {ostamp4, ocode4, odata4})
+// $A740-$ABFF: CBCMD's own stack: expressions inside each other need much more than the
+// rest of the program
+#define CMD_STACK_TOP 0xac00
 // CBCMD's buffers (command line, history, value stack ...): $0400-$07FF, the
 // C64's text screen, which the 80 column display leaves unused. The file
 // picker (CBFILE) uses the same memory for its list.
@@ -219,7 +222,7 @@ extern char       last_msg[80];
 extern byte       last_msg_fg;
 // A command chosen in one overlay that needs another (overlays can't call each
 // other): set by CBFILE's menu, carried out by the resident main loop.
-enum { PEND_NONE, PEND_NEW, PEND_MODIFY, PEND_EXPORT, PEND_FORM };
+enum { PEND_NONE, PEND_NEW, PEND_MODIFY, PEND_EXPORT, PEND_FORM, PEND_INDEX };
 extern byte       pend_cmd;
 extern char       pend_name[17];  // table to open after CBSTRUCT made/changed it
 extern byte       pend_dev;
@@ -278,6 +281,10 @@ void clear_search();
 bool startup_open();                    // last table (C64BASE.CFG), else default, else picker
 bool open_table();
 void setup_memory();
+extern byte first_field;    // the field the index is, or will be, built over
+void big_index();
+void find_in_file();          // F1, see find.h
+void find_in_search();
 // Before leaving a table: offers to save changes. False: the user doesn't want to
 // leave.
 bool confirm_discard();

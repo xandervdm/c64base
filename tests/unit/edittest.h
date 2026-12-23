@@ -6,14 +6,13 @@
 bool startup_open() { return false; } bool confirm_discard() { return true; } void cmd_save() {} void cmd_menu() {} void cmd_search() {}
 void run_search() {} void cmd_export() {} bool open_named(const char*, byte) { return false; } bool design_new() { return false; }
 bool design_modify() { return false; } void design_form() {} void load_form() {} void dot_prompt() {}
-static void nothing(byte, word, word) {}
 static void setup(byte n, byte fld = 0) {
     fd_reset(); people("P.DBF", n);
     strcpy(dbf_name, "P.DBF"); strcpy(idx_name, "P.64X");
     EQ(table.open("P.DBF"), Dbf::OK);
     index.set_storage((Dbf::IndexEntry*)pool, 50);
     table.attach_work_buffer(pool + 600, 2000);
-    index.build_file(table, fld, "P.64X", pool, 600, nothing);
+    index.build_file(table, fld, "P.64X");
     have_index = use_index = true; pos = 0; browse_mode = false; form_n = 0; drawn_top = 0xFFFF;
     clear_search(); last_msg_fg = 0; redraw_all(); TYPE("{HOME}");
 }

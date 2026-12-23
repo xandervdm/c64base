@@ -13,3 +13,5 @@ data/*
 !data/customer.dbf
 !data/customer.fmt
 !data/collect.dbf
+!data/games.dbf
+!data/big.dbf

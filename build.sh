@@ -1,17 +1,17 @@
 #!/bin/sh
 # Command line build (VS64 builds the same thing from project-config.json).
-#   ./build.sh          build build/c64base.prg and build/c64base.d64
+#   ./build.sh          build build/c64base.prg, .d64 and .d81 (with a big test table)
 #   ./build.sh run      ... then start it in VICE
 #   ./build.sh test     test everything: the unit tests, then build, then the program
 #                       itself in VICE (tests/README.md)
 #   ./build.sh release  ... then pack build/c64base-VERSION.zip for a release
 #   ./build.sh font     regenerate lib/soft80/soft80_font.h from tools/mkfont.py
 #   ./build.sh sample   regenerate the sample tables in data/ (your changes to
-#                       them are lost)
+#                       them are lost), also the big test table
 cd "$(dirname "$0")"
 case "$1" in
     font)   python3 tools/mkfont.py; exit ;;
-    sample) python3 tools/mksample.py; exit ;;
+    sample) python3 tools/mksample.py; python3 tools/mkbig.py; exit ;;
     test)   python3 tests/run.py || exit 1 ;;
 esac
 PARTS="cbfile cbsearch cbstruct cbcmd cbfont cbform"
@@ -23,6 +23,7 @@ mkdir -p build/samples
 
 # The disk gets fresh sample tables, not the ones in data/ you may have changed
 python3 tools/mksample.py build/samples >/dev/null || exit 1
+python3 tools/mkbig.py 5000 build/samples/big.dbf >/dev/null || exit 1
 cp data/customer.fmt build/samples/
 
 # Disk image with the program, its overlays and the sample tables (needs VICE's
@@ -37,9 +38,18 @@ if command -v "$C1541" >/dev/null 2>&1; then
     "$C1541" -format "c64 base,01" d64 build/c64base.d64 "$@" \
         -write build/samples/customer.dbf customer.dbf \
         -write build/samples/customer.fmt customer.fmt,s \
-        -write build/samples/collect.dbf collect.dbf >/dev/null || exit 1
+        -write build/samples/collect.dbf collect.dbf \
+        -write build/samples/games.dbf games.dbf >/dev/null || exit 1
+    # The same on a .d81, with the big test table (it doesn't fit on a .d64)
+    rm -f build/c64base.d81
+    "$C1541" -format "c64 base,01" d81 build/c64base.d81 "$@" \
+        -write build/samples/customer.dbf customer.dbf \
+        -write build/samples/customer.fmt customer.fmt,s \
+        -write build/samples/collect.dbf collect.dbf \
+        -write build/samples/games.dbf games.dbf \
+        -write build/samples/big.dbf big.dbf >/dev/null || exit 1
     set -- "$mode"
-    echo "built build/c64base.prg and build/c64base.d64"
+    echo "built build/c64base.prg, build/c64base.d64 and build/c64base.d81"
 else
     echo "built build/c64base.prg (c1541 not found, no .d64 made)"
     [ "$1" = "release" ] && exit 1
@@ -62,7 +72,7 @@ with zipfile.ZipFile('build/c64base-%s.zip' % v, 'w', zipfile.ZIP_DEFLATED) as z
     z.write('build/c64base.d64', top + 'c64base.d64')
     for p in ['c64base'] + parts:
         z.write('build/%s.prg' % p, top + 'sdcard/%s.prg' % p)
-    for s in ('customer.dbf', 'customer.fmt', 'collect.dbf'):
+    for s in ('customer.dbf', 'customer.fmt', 'collect.dbf', 'games.dbf'):
         z.write('build/samples/' + s, top + 'sdcard/' + s)
     for d in ('LICENSE', 'THIRD-PARTY.md', 'licenses/GPL-3.0.txt'):
         z.write(d, top + d)
@@ -79,7 +89,7 @@ if [ "$1" = "run" ]; then
     else
         # no disk image: data/ as drive 8 and build/ (program parts) as drive 9
         "$X64SC" +saveres -joydev2 0 -drive8type 0 -busdevice8 -devicebackend8 1 -fs8 "$PWD/data" \
-            -drive9type 0 -busdevice9 -devicebackend9 1 -fs9 "$PWD/build" \
+            -drive9type 0 -busdevice9 -devicebackend9 1 +drive8truedrive -trapdevice8 +drive9truedrive -trapdevice9 -fs9 "$PWD/build" \
             -autostart build/c64base.prg >/dev/null 2>&1 &
     fi
 fi

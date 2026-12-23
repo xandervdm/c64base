@@ -1432,7 +1432,7 @@ static bool execute() {
 }
 
 // The "." key: read commands and run them until RUN/STOP or QUIT.
-void dot_prompt() {
+__noinline static void prompt_loop() {
     // The history survives other overlays; start afresh after a new program start.
     if (memcmp(magic, "DOT!", 4)) {
         memset(history, 0, HIST_N * 80);
@@ -1442,7 +1442,7 @@ void dot_prompt() {
     out_line("C64 BASE " APP_VERSION "  (" __DATE__ ")");
     C::set_attr(0, ROW_HELP, 80, COL_BAR_FG, COL_BAR_BG);
     C::print_field(0, ROW_HELP,
-        " Commands: LIST DISPLAY REPLACE DELETE COUNT SUM GO HELP  \x18 Last  STOP Back", 80);
+        " Commands: LIST DISPLAY REPLACE DELETE COUNT SUM GO HELP  \x18-Last  STOP-Back", 80);
     byte hist = HIST_N;
     for (;;) {
         title_bar();
@@ -1475,4 +1475,25 @@ void dot_prompt() {
     drawn_top = 0xFFFF;                      // the main screen shows the current record
     help_bar();
     message("");
+}
+
+// The command line, with its own stack (see app.h): each level of brackets or functions
+// takes some 65 bytes of it. (volatile: else the optimiser thinks nobody needs this.)
+static word old_sp = 0;
+__noinline void dot_prompt() {
+    __asm volatile {
+        lda __sp
+        sta old_sp
+        lda __sp + 1
+        sta old_sp + 1
+        lda #<CMD_STACK_TOP
+        sta __sp
+        lda #>CMD_STACK_TOP
+        sta __sp + 1
+        jsr prompt_loop
+        lda old_sp
+        sta __sp
+        lda old_sp + 1
+        sta __sp + 1
+    }
 }

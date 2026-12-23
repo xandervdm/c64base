@@ -1,6 +1,6 @@
 # The tests
 
-    ./build.sh test                     everything (about 5 minutes)
+    ./build.sh test                     everything (about 8 minutes)
     python3 tests/run.py                the unit tests
     python3 tests/run.py test_index     some of them; -v shows all they print
     python3 tests/e2e/run.py            the finished program in VICE (after a build)
@@ -28,9 +28,10 @@ the source doesn't look as expected any more.
 | `test_dates`, `test_fields` | the dbf library: every date, every kind of value |
 | `test_table`, `test_struct` | reading, changing, saving, packing, new structures, on every kind of drive |
 | `test_faults` | the same with the drive switched off at **every** place where that is possible, full, protected, unreadable: a complete table must always be left |
-| `test_index` | the order of indexes in memory and in a file, against a simple sort |
+| `test_index`, `test_bigindex` | the order of indexes in memory and in a file, against a simple sort |
+| `test_merge` | building big indexes on drives with few channels, stopped and switched off; reading ahead |
 | `test_soft80` | the screen library, dot by dot |
-| `test_edit`, `test_open`, `test_picker`, `test_save`, `test_pack`, `test_menu`, `test_search`, `test_searchorder`, `test_start` | the program, by typing |
+| `test_edit`, `test_open`, `test_picker`, `test_save`, `test_pack`, `test_menu`, `test_search`, `test_searchorder`, `test_export`, `test_start` | the program, by typing |
 | `test_expr`, `test_cmd`, `test_change`, `test_listfile`, `test_prompt` | the command line |
 | `test_structure`, `test_formread`, `test_designer` | new tables, `.FMT` files, the form designer |
 | `test_randomkeys`, `test_randomform` | keys at random. Before every key the screen is compared with one drawn completely, and the index with the table. A different `seed` in the source tries other keys |

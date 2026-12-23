@@ -123,7 +123,7 @@ static void draw_all(const char* title, byte sel) {
     for (byte i = 0; i < MAX_DESIGN; i++) draw_row(i, sel);
     C::set_attr(0, ROW_HELP, 80, COL_BAR_FG, COL_BAR_BG);
     C::print_field(0, ROW_HELP,
-        " RETURN Edit  F1 Insert  F4 Remove  F6 Save structure  RUN/STOP Cancel", 80);
+        " RETURN-Edit  F1-Insert  F4-Remove  F6-Save structure  RUN/STOP-Cancel", 80);
     show_length();
 }
 
@@ -477,4 +477,41 @@ bool design_modify() {
     }
     help_bar();
     return false;
+}
+
+// ---- The index of a big table ------------------------------------------------------
+
+// Shown while it is being built. True: stop.
+static byte stopped = 0;
+static bool index_progress(byte pass, word done, word total) {
+    strcpy(buf, pass ? "Building index: merging" : "Building index: reading records");
+    if (total) {
+        strcat(buf, " (");
+        utoa(done, buf + strlen(buf), 10);
+        strcat(buf, " of ");
+        utoa(total, buf + strlen(buf), 10);
+        strcat(buf, ")");
+    }
+    strcat(buf, "   RUN/STOP cancels");
+    message(buf, COL_DIM);
+    if (C::poll_key() == KEY_STOP) stopped = 1;
+    return stopped;
+}
+
+// Build it over first_field, and show the table in its order. Everything in the pool can be
+// used for it, as there are no unsaved changes then.
+void big_index() {
+    if (table.modified()) {
+        message("Save the changes first (F6)", COL_ERR);
+        return;
+    }
+    stopped = 0;
+    have_index = index.build_big(table, first_field, idx_name, pool, POOL_BYTES, index_progress) == Dbf::OK;
+    use_index = have_index;
+    clear_search();
+    pos = 0;
+    drawn_top = 0xFFFF;
+    if (have_index) message2("In the order of ", table.field(first_field).name, COL_DIM);
+    else message(stopped ? "Cancelled - natural order" : "No index: disk full or damaged? Natural order only",
+                 stopped ? COL_DIM : COL_ERR);
 }

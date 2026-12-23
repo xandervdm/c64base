@@ -5,7 +5,7 @@
 
 __noinline static void moving(void) {
     SECTION("form view");
-    setup(40); STR(shown(0), "Name00"); STR(shown(2), "-39.50"); STR(shown(3), "01/04/1993"); STR(shown(4), "Y"); CHECK(on_screen("Rec 40/40")); CHECK(on_screen("Order NAME")); CHECK(on_screen("p.dbf"));
+    setup(40); STR(shown(0), "Name00"); STR(shown(2), "-39.50"); STR(shown(3), "01/04/1993"); STR(shown(4), "Y"); CHECK(on_screen("Rec 40/40")); CHECK(on_screen("Sort NAME")); CHECK(on_screen("p.dbf"));
     TYPE("{UP}"); EQ(pos, 0); TYPE("{DOWN}{RIGHT}+"); EQ(pos, 3); STR(shown(0), "Name03"); TYPE("{UP}{LEFT}"); EQ(pos, 1); TYPE("-"); EQ(pos, 0);
     TYPE("{CLR}"); EQ(pos, 39); STR(shown(0), "Name39"); TYPE("{DOWN}"); EQ(pos, 39); TYPE("{HOME}"); EQ(pos, 0);
     TYPE("{DOWN}{DOWN}{F5}"); CHECK(!use_index); EQ(pos, 37); STR(shown(0), "Name02"); TYPE("{HOME}"); STR(shown(0), "Name39"); TYPE("{F5}"); EQ(pos, 39); STR(line(23), "Index order");
@@ -35,7 +35,7 @@ __noinline static void adding(void) {
     TYPE("{F2}{STOP}"); EQ(table.record_count(), 5); STR(line(23), "Record not added"); EQ(pos, 0); STR(shown(0), "Name35");
     TYPE("{F2}Name37x{RET}{RET}{RET}{RET}"); EQ(table.record_count(), 6); EQ(pos, 3); STR(shown(0), "Name37x"); STR(shown(2), ""); STR(shown(4), ""); EQ(index.count(), 6);
     TYPE("{F3}{F2}Aaa{SRET}"); EQ(table.record_count(), 7); EQ(pos, 0); CHECK(!browse_mode); STR(shown(0), "Aaa");
-    SECTION("no room left"); table.save(); index.save(table, "P.64X"); table.attach_work_buffer(pool + 600, 37 * 7 + 160); index.clear(); index.build_file(table, 0, "P.64X", pool, 600, nothing);
+    SECTION("no room left"); table.save(); index.save(table, "P.64X"); table.attach_work_buffer(pool + 600, 37 * 7 + 160); index.clear(); index.build_file(table, 0, "P.64X");
     TYPE("{F2}a{SRET}"); CHECK(on_screen("Room for 3 more changes")); TYPE("{F2}b{SRET}{F2}c{SRET}{F2}d{SRET}"); EQ(table.record_count(), 11); TYPE("{F2}e{SRET}"); EQ(table.record_count(), 11); STR(line(23), "No room for more changes - save (F6) first");
     SECTION("an empty table"); setup(0); CHECK(on_screen("Rec -/0")); STR(line(23), "No records - F2 adds one"); TYPE("{RET}{DOWN}{UP}{CLR}{F4}{F1}{F3}{DOWN}{RIGHT}{F3}{F5}{F5}"); EQ(pos, 0); TYPE("{F2}First{SRET}"); EQ(table.record_count(), 1); EQ(pos, 0); STR(shown(0), "First");
 }

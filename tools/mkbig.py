@@ -3,14 +3,15 @@
 mkbig.py - writes a big dBASE III test table (big.dbf) for trying out the
 large-table support (indexes that don't fit in memory).
 
-Usage:  python3 tools/mkbig.py [records] [file]     (default 10000, data/big.dbf)
+Usage:  python3 tools/mkbig.py [records] [file]     (default 5000, data/big.dbf)
 
-Fields: NAME C20 (surname, first name), CITY C14, AMOUNT N8.2, JOINED D8.
-The names are random but repeatable (fixed seed).
+Fields: NAME C20 (surname, first name), CITY C14, AMOUNT N8.2, JOINED D8, ACTIVE L.
+The names are random but repeatable (fixed seed). Many names occur more than once, some
+amounts and dates are empty, and one record in a hundred is marked as deleted.
 """
 import random, struct, sys, os, datetime
 
-N = int(sys.argv[1]) if len(sys.argv) > 1 else 10000
+N = int(sys.argv[1]) if len(sys.argv) > 1 else 5000
 OUT = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(__file__), '..', 'data', 'big.dbf')
 
 SURNAMES = ("Smith Jones Taylor Brown Williams Wilson Johnson Davies Robinson Wright "
@@ -34,7 +35,7 @@ CITIES = ("Auckland Wellington Christchurch Hamilton Tauranga Dunedin Nelson Nap
           "Rome Milan Amsterdam Oslo Copenhagen Vienna Zurich Sydney Melbourne Perth "
           "Toronto Vancouver Chicago Boston Seattle Denver").split()
 
-FIELDS = [("NAME", "C", 20, 0), ("CITY", "C", 14, 0), ("AMOUNT", "N", 8, 2), ("JOINED", "D", 8, 0)]
+FIELDS = [("NAME", "C", 20, 0), ("CITY", "C", 14, 0), ("AMOUNT", "N", 8, 2), ("JOINED", "D", 8, 0), ("ACTIVE", "L", 1, 0)]
 
 def main():
     rnd = random.Random(64)
@@ -52,7 +53,11 @@ def main():
         city = rnd.choice(CITIES)
         amount = f"{rnd.randint(0, 999999) / 100:8.2f}"
         joined = (start + datetime.timedelta(days=rnd.randint(0, 16000))).strftime('%Y%m%d')
-        out += b' ' + name.ljust(20)[:20].encode() + city.ljust(14)[:14].encode() + amount.encode() + joined.encode()
+        if i % 97 == 5:
+            amount = ' ' * 8
+        if i % 89 == 7:
+            joined = ' ' * 8
+        out += (b'*' if i % 100 == 42 else b' ') + name.ljust(20)[:20].encode() + city.ljust(14)[:14].encode() + amount.encode() + joined.encode() + (b'T' if rnd.random() < 0.7 else b'F')
     out += b'\x1a'
     with open(OUT, 'wb') as f:
         f.write(out)

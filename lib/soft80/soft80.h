@@ -119,6 +119,7 @@ public:
 
     // ---- Keyboard ----
     static byte poll_key();          // KEY_NONE if no key waiting
+    static bool key_waiting() { return *(volatile byte*)0xC6 != 0; }   // a key was typed ahead
     static byte get_key();           // waits for a key
 
     // Single line editor at (col,row), 'width' chars wide on screen.

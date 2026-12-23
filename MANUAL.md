@@ -56,7 +56,7 @@ Copy everything in the `sdcard` folder into one folder on the card, and load `C6
 |---|---|
 | `C64BASE` | the program |
 | `CBFILE` `CBSEARCH` `CBSTRUCT` `CBCMD` `CBFONT` `CBFORM` | parts of the program, loaded when needed |
-| `CUSTOMER.DBF`, `COLLECT.DBF` | two sample tables |
+| `CUSTOMER.DBF`, `COLLECT.DBF`, `GAMES.DBF` | sample tables: customers, a C64 collection, and 64 well-known games |
 | `CUSTOMER.FMT` | a form for the first one |
 
 Keep the program and its six parts together, always from the same version, and **leave the
@@ -80,9 +80,10 @@ The first start opens the sample table with 40 customers.
 
 | | |
 |---|---|
+| `C64 BASE 0.9` | the program and its version |
 | `customer.dbf` | the table. A `*` after the name: there are changes you haven't saved |
 | `Rec 35/40` | this is record number 35 of 40 |
-| `Order LASTNAME` | the records are sorted by this field; `natural`: by record number |
+| `Sort LASTNAME` | the records are sorted by this field; `natural`: by record number |
 | `RAM` | the whole table is in memory, which is fast. `SEEK` and `DISK`: see [Big tables](#13-big-tables) |
 | `FORM` | the view, or `NEW` or `DELETED` for a record |
 
@@ -219,7 +220,7 @@ table: on the first text field with NAME in its name, otherwise on the first fie
 kept in a file with the ending `.64X`, which you can delete at any time: it will be made
 again.
 
-**F5** switches between index order and the order in which the records were added.
+**F5** (`Sort` in the bottom line) switches between index order and the order in which the records were added.
 
 **F8, I** chooses another field. The cursor keys go through the fields, RETURN makes the index, and
 RUN/STOP leaves everything as it was. Save your changes first.
@@ -379,7 +380,7 @@ has things in it that C64 BASE can't show, the designer warns you before it save
 
 ## 11. The command line
 
-Press **`.`** (the full stop) for a command line like the "dot prompt" of dBASE III. It is
+Press **`.`** (the full stop, `DOT` in the bottom line) for a command line like the "dot prompt" of dBASE III. It is
 the quickest way to list, add up, or change many records at once.
 
 ![Some commands](docs/images/command-line.png)
@@ -513,14 +514,23 @@ program reads it:
 | `SEEK` | the drive can go straight to a record. An SD2IEC should be able to do that |
 | `DISK` | the drive can only read a file from the start: 1541, 1571, 1581, Pi1541 |
 
-With `DISK`, going forward is fine, but every step back begins at the start of the file. So the
-program shows such tables in the order of the records, not of the index. F5 switches to index
-order, but each step may then take minutes.
+With `DISK`, going back or jumping far means that the drive reads the file from the start. The
+program keeps the records around you in memory, so most pages come at once, but now and then you
+have to wait. If you press a key while a page is being drawn, the program leaves the rest of it and
+goes on: hold down the cursor key to go quickly.
+
+**A big table opens in the order in which its records were added.** The index is only made when you
+press **F5** for the first time:
+
+- That can take minutes, and on a 1541 much longer. The message line shows how far it is, and
+  **RUN/STOP** cancels it.
+- There must be room on the disk: about 24 bytes per record.
+- After that the index is kept in its file, and F5 switches between the two orders as usual. With
+  `DISK`, index order is slower, because the records of a page are all over the file.
+- Find (F1) needs the index.
 
 Also good to know:
 
-- The first time you open a big table, its index is made. That can take very long on a 1541; the
-  message line shows how far it is. There must be room on the disk: about 24 bytes per record.
 - Until you save, new records come last, even in index order, and Find doesn't see new values.
 - There is only room for a limited number of changes. The program says when it is time to save.
 
@@ -541,6 +551,7 @@ Also good to know:
 | `No room for more changes` | save with F6, then go on |
 | `No index: disk full or damaged?` | make room, then F8, I |
 | `Find needs the index order` | press F5 first |
+| `Not indexed yet - F5 puts it in order` | nothing is wrong: see [Big tables](#13-big-tables) |
 | `*** Variable not found` | there is no field with that name; perhaps a typing error |
 | `*** Data type mismatch` | for example a text compared with a number: `YEAR = "1985"` |
 

@@ -38,7 +38,7 @@ class Run:
                 open(os.path.join(self.at, n), 'wb').write(d)
             args = ['-drive8type', '0', '-busdevice8', '-devicebackend8', '1', '-trapdevice8', '-fs8', self.at, '-autostart', self.at + '/c64base.prg']
         else:
-            image = 'd81' if kind == 'd81' else 'd64'
+            image = 'd81' if kind in ('d81', '1581') else 'd64'
             self.at = os.path.join(self.dir, 'test.' + image)
             cmd = ['-format', 'test,01', image, self.at]
             for p in PARTS:
@@ -55,18 +55,18 @@ class Run:
                 c1541(find('c1541'), self.at, '-write', f, 'filler')
             if spoil:
                 spoil(self.at)
-            args = ['-drive8type', '1581' if image == 'd81' else '1541', *(['-drive8truedrive'] if kind == '1541' else FAST), '-8', self.at, '-autostart', self.at]
+            args = ['-drive8type', '1581' if image == 'd81' else '1541', *(['-drive8truedrive'] if kind.startswith('15') else FAST), '-8', self.at, '-autostart', self.at]
         self.v = Vice(args)
         self.type, self.screen, self.message = self.v.type, self.v.screen, self.v.message
         if not self.v.wait(lambda: 'F8' in self.screen()[24], 240):
             raise RuntimeError('the program did not start\n' + self.v.text())
         self.type('')
 
-    def shows(self, text):
-        assert self.v.wait(lambda: any(text in r for r in self.screen()), 10), 'not on the screen: %r\n%s' % (text, self.v.text())
+    def shows(self, text, limit=60):
+        assert self.v.wait(lambda: any(text in r for r in self.screen()), limit), 'not on the screen: %r\n%s' % (text, self.v.text())
 
-    def says(self, text):
-        assert self.v.wait(lambda: text in self.message(), 10), 'the message should be %r\n%s' % (text, self.v.text())
+    def says(self, text, limit=60):
+        assert self.v.wait(lambda: text in self.message(), limit), 'the message should be %r\n%s' % (text, self.v.text())
 
     def __enter__(self):
         return self
@@ -86,7 +86,7 @@ class Run:
 def day_in_the_life(kind):
     """Change, add, delete, save, pack, change the fields: the same on every kind of drive"""
     with Run(kind) as r:
-        r.shows('Person 001'); r.shows('Order NAME')
+        r.shows('Person 001'); r.shows('Sort NAME')
         r.type('{RET}{CLR}Zorro{RET}{CLR}Wellington{SRET}'); r.shows('Zorro')
         r.type('{F2}Aaron{RET}Taupo{RET}12.5{RET}29/02/2000{RET}t{RET}{SRET}')
         r.type('{HOME}'); r.shows('Aaron')
@@ -120,8 +120,8 @@ def test_every_part():
         r.type('{F8}X{CLR}taupo{RET}')
         r.type('{STOP}.'); r.type('? 2+3*4{RET}'); r.shows('14')
         r.type('LIST FOR AMT > 15{RET}'); r.shows('Person 003'); r.type('COUNT FOR OK{RET}'); r.shows('10')
-        r.type('{STOP}'); r.shows('Order NAME')
-        r.type('{F8}F{F6}{STOP}'); r.type('{F8}I{DOWN}{DOWN}{RET}'); r.shows('Order AMT')
+        r.type('{STOP}'); r.shows('Sort NAME')
+        r.type('{F8}F{F6}{STOP}'); r.type('{F8}I{DOWN}{DOWN}{RET}'); r.shows('Sort AMT')
         r.type('{F8}Nplants{RET}{RET}kind{RET}{RET}{RET}{RET}{F6}'); r.shows('KIND')
         r.type('{F2}fern{SRET}{F6}{RET}'); r.shows('fern')
         r.type('{F8}O'); r.shows('people'); r.type('{STOP}')
@@ -143,8 +143,79 @@ def test_remembers():
         assert r.v.wait(lambda: 'F8' in r.v.screen()[24]), r.v.text()
         r.v.type('')
         s = r.v.text()
-        assert 'Order AMT' in s and '-5.00' in s, s
+        assert 'Sort AMT' in s and '-5.00' in s, s
         assert r.files()['c64base.cfg'] == b'8:PEOPLE.DBF\rMDY\r'
+
+
+def samples(kind='d81'):
+    """The disk made by build.sh"""
+    r = Run('d81', 1)
+    r.v.close()
+    shutil.copy('build/c64base.d81', r.at)
+    r.v = Vice(['-drive8type', '1581', *FAST, '-8', r.at, '-autostart', r.at])
+    r.type, r.screen, r.message = r.v.type, r.v.screen, r.v.message
+    assert r.v.wait(lambda: 'F8' in r.screen()[24], 120), r.v.text()
+    r.type('')
+    return r
+
+
+def test_games():
+    """The sample table of games on the disk we ship"""
+    with samples() as r:
+        r.type('{F8}OT{CLR}games.dbf{RET}'); r.shows('Archon'); r.shows('Sort TITLE')
+        r.type('{F7}{DOWN}{DOWN}Epyx{SRET}')
+        r.says('%d ' % sum(g[2] == 'Epyx' for g in Table(open('build/samples/games.dbf', 'rb').read()).rows))
+        t = Table(r.files()['games.dbf'])
+        assert len(t.rows) == 64 and all(1982 <= int(g[1]) <= 1994 and g[0] and g[2] and g[3] for g in t.rows)
+
+
+def test_big():
+    """The big test table: opens at once, F5 makes the index (or not: RUN/STOP), then find,
+    search, page back, change, save, pack"""
+    with samples() as r:
+        want = Table(open('build/samples/big.dbf', 'rb').read())
+        r.type('{F8}OT{CLR}big.dbf{RET}'); r.shows('Rec 1/5000'); r.shows('Sort natural'); r.says('Not indexed yet')
+        r.type('{F3}{CLR}'); r.shows('Rec 5000/5000')
+        for k in range(1, 6):
+            r.type('{LEFT}'); r.shows('Rec %d/5000' % (5000 - 18 * k)); r.shows(want.rows[4999 - 18 * k][0])
+        r.type('{F5}'); r.says('reading records (', 60); r.type('{STOP}'); r.says('Cancelled'); r.shows('Sort natural')
+        r.type('{F5}'); r.says('In the order of NAME', 300); r.shows('Sort NAME')
+        first = sorted(range(5000), key=lambda i: (want.rows[i][0].upper()[:10], i))
+        for k in range(18):
+            r.shows(want.rows[first[k]][0])
+        r.type('{F1}Zimmermann{RET}'); r.says('Found'); r.shows('Zimmermann')
+        r.type('{F7}{DOWN}Napier{SRET}', 300); r.says('%d ' % sum(x[1] == 'Napier' for x in want.rows))
+        r.type('{F1}Smith{RET}'); r.says('ound'); r.type('{F7}{F7}{SRET}', 300)
+        r.type('{HOME}{RET}{CLR}Aaaa Test{SRET}'); r.type('{F6}{RET}', 300); r.says('Saved, 5000 records', 300)
+        r.type('{F1}aaaa test{RET}'); r.says('Found'); r.shows('Aaaa Test')
+        f = r.files()
+        t = Table(f['big.dbf'])
+        assert len(t.rows) == 5000 and sum(a != b for a, b in zip(t.raw, want.raw)) == 1 and t.deleted == want.deleted
+        check_index(f['big.64x'], t, 0)
+        assert not any(n.startswith('dbfix') for n in f), sorted(f)
+
+
+def check_index(d, t, fld):
+    """An index file over a text field, against Python's sort"""
+    n = (len(d) - 12) // 12
+    recs = [d[12 + i * 12 + 10] + 256 * d[12 + i * 12 + 11] for i in range(n)]
+    want = sorted(range(t.n), key=lambda i: (t.rows[i][fld].upper()[:10].ljust(10), i))
+    assert recs == want, 'the index is not in order'
+
+
+def big_on(kind, rows):
+    """An index in a file, made on a drive that can have only a few files open"""
+    with Run(kind, rows) as r:
+        r.shows('Sort natural'); r.type('{F5}'); r.says('In the order of NAME', 400)
+        r.type('{F2}Aaa{RET}Napier{SRET}'); r.type('{F6}{RET}', 400); r.says('Saved, %d records' % (rows + 1), 400)
+        r.type('{HOME}{F4}{F8}Py', 400); r.says('In the order of NAME', 600)
+        f = r.files(); t = Table(f['people.dbf'])
+        assert t.rows == r.rows, 'the records'
+        check_index(f['people.64x'], t, 0)
+        assert not any(n.startswith('dbfix') for n in f), sorted(f)
+
+
+def test_big_1541(): big_on('1541', 800)
 
 
 def test_quit():
@@ -160,7 +231,7 @@ def test_quit():
 def test_large():
     """More records than fit in memory: the index stays on the disk"""
     with Run('d81', 3000) as r:
-        r.shows('Order natural'); r.type('{F5}{HOME}'); r.shows('Pers 00001'); r.type('{F1}Pers 00777{RET}'); r.says('Found'); r.shows('Pers 00777')
+        r.shows('Sort natural'); r.type('{F5}'); r.says('In the order', 300); r.shows('Pers 00001'); r.type('{F1}Pers 00777{RET}'); r.says('Found'); r.shows('Pers 00777')
         r.type('{RET}{CLR}Someone{SRET}{F6}{RET}'); r.type('{F1}someone{RET}'); r.says('Found')
         t = Table(r.files()['people.dbf'])
         want = [list(x) for x in r.rows]

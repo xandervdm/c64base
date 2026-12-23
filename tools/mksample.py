@@ -3,6 +3,7 @@
 mksample.py - writes the sample dBASE III tables (CP437 text) into data/:
   customer.dbf  40 customers (the default table)
   collect.dbf   a C64 hardware/software collection
+  games.dbf     64 well-known C64 games
 
 The files are standard dBASE III (version 0x03, no memo), so they can also be
 opened by LibreOffice Calc, Excel, dbfread, DBF Viewer, etc. Text is CP437 like
@@ -110,9 +111,93 @@ COLLECT_ROWS = [
 ]
 COLLECT_DELETED = {"1702 monitor"}   # sold, marked as deleted
 
+# ---- GAMES.DBF: well-known C64 games --------------------------------------------
+# Our own choice and our own genres; year and publisher of the C64 version were checked with
+# lists on Wikipedia, c64-wiki.de and ready64.org. Nothing here comes from GameBase64: that may
+# not be used without the written permission of its makers.
+# 64 records, so that the table fits in the C64's memory with its index.
+# OWNED, RATING and NOTES are empty, for the owner of the table to fill in.
+GAMES_FIELDS = [
+    ("TITLE",     "C", 29, 0),
+    ("YEAR",      "N", 4,  0),
+    ("PUBLISHER", "C", 19, 0),
+    ("GENRE",     "C", 12, 0),
+    ("OWNED",     "L", 1,  0),
+    ("RATING",    "N", 2,  0),
+    ("NOTES",     "C", 16, 0),
+]
+GAMES = [
+    ('Archon', 1983, 'Electronic Arts', 'Strategy'),
+    ('Arkanoid', 1987, 'Imagine', 'Action'),
+    ('Armalyte', 1988, 'Thalamus', 'Shooter'),
+    ('Barbarian', 1987, 'Palace Software', 'Fighting'),
+    ('Boulder Dash', 1984, 'First Star Software', 'Puzzle'),
+    ('Bruce Lee', 1984, 'Datasoft', 'Platform'),
+    ('Bubble Bobble', 1987, 'Firebird', 'Platform'),
+    ('Buggy Boy', 1987, 'Elite', 'Racing'),
+    ('California Games', 1987, 'Epyx', 'Sports'),
+    ('Commando', 1985, 'Elite', 'Shooter'),
+    ('Creatures', 1990, 'Thalamus', 'Platform'),
+    ('Cybernoid', 1988, 'Hewson', 'Shooter'),
+    ('Defender of the Crown', 1987, 'Cinemaware', 'Strategy'),
+    ('Elite', 1985, 'Firebird', 'Simulation'),
+    ('Forbidden Forest', 1983, 'Cosmi', 'Shooter'),
+    ('Fort Apocalypse', 1982, 'Synapse Software', 'Shooter'),
+    ('Ghostbusters', 1984, 'Activision', 'Action'),
+    ("Ghosts 'n Goblins", 1986, 'Elite', 'Platform'),
+    ('Green Beret', 1986, 'Imagine', 'Action'),
+    ('H.E.R.O.', 1984, 'Activision', 'Platform'),
+    ('Head over Heels', 1987, 'Ocean', 'Puzzle'),
+    ('Hyper Sports', 1985, 'Imagine', 'Sports'),
+    ('IK+', 1987, 'System 3', 'Fighting'),
+    ('Impossible Mission', 1984, 'Epyx', 'Platform'),
+    ('International Karate', 1986, 'System 3', 'Fighting'),
+    ('Jumpman', 1983, 'Epyx', 'Platform'),
+    ('Laser Squad', 1989, 'Blade Software', 'Strategy'),
+    ('Last Ninja 2', 1988, 'System 3', 'Adventure'),
+    ('Lazy Jones', 1984, 'Terminal Software', 'Platform'),
+    ('Lemmings', 1994, 'Psygnosis', 'Puzzle'),
+    ('Little Computer People', 1985, 'Activision', 'Simulation'),
+    ('Lode Runner', 1983, 'Broderbund', 'Platform'),
+    ('M.U.L.E.', 1983, 'Electronic Arts', 'Strategy'),
+    ('Maniac Mansion', 1987, 'Lucasfilm Games', 'Adventure'),
+    ('Mayhem in Monsterland', 1993, 'Apex', 'Platform'),
+    ('Mercenary', 1985, 'Novagen', 'Adventure'),
+    ('MicroProse Soccer', 1988, 'MicroProse', 'Sports'),
+    ("Montezuma's Revenge", 1984, 'Parker Brothers', 'Platform'),
+    ('Nebulus', 1987, 'Hewson', 'Platform'),
+    ('Paradroid', 1985, 'Hewson', 'Shooter'),
+    ('Pirates!', 1987, 'MicroProse', 'Strategy'),
+    ('Pitstop II', 1984, 'Epyx', 'Racing'),
+    ('Pool of Radiance', 1988, 'SSI', 'Role playing'),
+    ('Project Firestart', 1989, 'Electronic Arts', 'Adventure'),
+    ('R-Type', 1988, 'Electric Dreams', 'Shooter'),
+    ('Raid on Bungeling Bay', 1984, 'Broderbund', 'Shooter'),
+    ('Raid over Moscow', 1984, 'Access Software', 'Shooter'),
+    ('Rainbow Islands', 1990, 'Ocean', 'Platform'),
+    ('Rick Dangerous', 1989, 'Firebird', 'Platform'),
+    ('Spy vs Spy', 1984, 'First Star Software', 'Strategy'),
+    ('Stunt Car Racer', 1989, 'MicroStyle', 'Racing'),
+    ('Summer Games', 1984, 'Epyx', 'Sports'),
+    ("The Bard's Tale", 1985, 'Electronic Arts', 'Role playing'),
+    ('The Great Giana Sisters', 1987, 'Rainbow Arts', 'Platform'),
+    ('The Last Ninja', 1987, 'System 3', 'Adventure'),
+    ('The Sentinel', 1986, 'Firebird', 'Puzzle'),
+    ('The Way of the Exploding Fist', 1985, 'Melbourne House', 'Fighting'),
+    ('Turrican', 1990, 'Rainbow Arts', 'Shooter'),
+    ('Turrican II', 1991, 'Rainbow Arts', 'Shooter'),
+    ('Uridium', 1986, 'Hewson', 'Shooter'),
+    ('Wasteland', 1988, 'Electronic Arts', 'Role playing'),
+    ('Winter Games', 1985, 'Epyx', 'Sports'),
+    ('Wizball', 1987, 'Ocean', 'Shooter'),
+    ('Zak McKracken', 1988, 'Lucasfilm Games', 'Adventure'),
+]
+GAMES_ROWS = [(*g, None, None, "") for g in GAMES]
+
 TABLES = {
     "customer.dbf": (FIELDS, ROWS, DELETED, 0),
     "collect.dbf":  (COLLECT_FIELDS, COLLECT_ROWS, COLLECT_DELETED, 0),
+    "games.dbf":    (GAMES_FIELDS, GAMES_ROWS, set(), 0),
 }
 
 
@@ -120,6 +205,8 @@ def fmt(value, ftype, length, dec):
     if ftype == "C":
         b = value.encode("cp437")[:length]
         return b + b" " * (length - len(b))
+    if ftype == "N" and value is None:
+        return b" " * length
     if ftype == "N":
         s = f"{value:.{dec}f}" if dec else str(int(value))
         return s.rjust(length).encode("ascii")

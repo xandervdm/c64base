@@ -26,7 +26,7 @@ static const byte LFN_CFG = 5;
 static void read_config() {
     krnio_setnam(CFG_NAME);
     if (!krnio_open(LFN_CFG, program_device(), LFN_CFG)) return;
-    int n = krnio_read(LFN_CFG, line, sizeof(line) - 1);
+    int n = (int)Dbf::serial_read(LFN_CFG, line, sizeof(line) - 1);
     krnio_close(LFN_CFG);
     if (n < 3) return;
     line[n] = 0;

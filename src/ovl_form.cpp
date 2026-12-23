@@ -481,7 +481,7 @@ static void help(const char* text) {
 }
 
 static const char* const HELP_MAIN =
-    "Type labels  RET Move  F1 Field F3 Box F4 Remove F6 Save F7 Auto F8 Delete  STOP";
+    "Type text RET-Move F1-Field F3-Box F4-Remove F6-Save F7-Auto F8-Delete STOP-Back";
 
 // Follow a cursor key, but stay on the form.
 static void move_cursor(byte k) {
@@ -511,7 +511,7 @@ static void carry(byte k) {
     FormSlot& s = flds[k];
     FormSlot old = s;
     byte grip = cx - old.col;
-    help("MOVE FIELD: cursor keys move  + / - width  RETURN put down  STOP put back");
+    help("MOVE FIELD: cursor keys move  + / - width  RETURN-put down  STOP-put back");
     for (;;) {
         strcpy(line, table.field(s.field).name);
         put(": ");
@@ -559,7 +559,7 @@ static void carry_label() {
     memset(from, ' ', len);
     lab_row = r0;
     lab_col = c0;
-    help("MOVE LABEL: cursor keys move  RETURN put down  STOP put back");
+    help("MOVE LABEL: cursor keys move  RETURN-put down  STOP-put back");
     message("Moving the label", COL_DIM);
     for (;;) {
         byte key = cursor_key();
@@ -600,7 +600,7 @@ static void add_field() {
     byte f = 0, n = table.field_count();
     while (f < n && on_form(f)) f++;
     if (f == n) f = 0;
-    help("ADD FIELD: F1 / cursor keys choose  RETURN place it at the cursor  STOP cancel");
+    help("ADD FIELD: F1/cursor keys-choose  RETURN-place it at the cursor  STOP-cancel");
     for (;;) {
         strcpy(line, "Add which field: ");
         put(table.field(f).name);
@@ -628,8 +628,8 @@ static bool shape_box(byte i, bool move, byte r0, byte c0) {
     Box& b = boxes[i];
     Box first = b;
     byte x0 = cx, y0 = cy;
-    help(move ? "MOVE BOX: cursor keys move  F3 single/double  RETURN put down  STOP put back"
-              : "BOX: cursor keys to the other corner  F3 single/double  RETURN done  STOP cancel");
+    help(move ? "MOVE BOX: cursor keys move  F3-single/double  RETURN-put down  STOP-put back"
+              : "BOX: cursor keys to the other corner  F3-single/double  RETURN-done  STOP-cancel");
     for (;;) {
         strcpy(line, b.r1 == b.r2 || b.c1 == b.c2 ? "Line: " : "Box: ");
         put_place(b.r1, b.c1);

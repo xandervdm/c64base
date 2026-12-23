@@ -6,7 +6,7 @@
             "request": "launch",
             "name": "Launch Vice",
             "preLaunchTask": "${defaultBuildTask}",
-            "args": "+saveres -joydev2 0 -drive8type 0 -busdevice8 -devicebackend8 1 -fs8 ${workspaceFolder}/data -drive9type 0 -busdevice9 -devicebackend9 1 -fs9 ${workspaceFolder}/build"
+            "args": "+saveres -joydev2 0 +drive8truedrive -trapdevice8 +drive9truedrive -trapdevice9 -drive8type 0 -busdevice8 -devicebackend8 1 -fs8 ${workspaceFolder}/data -drive9type 0 -busdevice9 -devicebackend9 1 -fs9 ${workspaceFolder}/build"
         },
         {
             "type": "vice",
