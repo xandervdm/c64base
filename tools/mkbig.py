@@ -37,7 +37,9 @@ CITIES = ("Auckland Wellington Christchurch Hamilton Tauranga Dunedin Nelson Nap
 
 FIELDS = [("NAME", "C", 20, 0), ("CITY", "C", 14, 0), ("AMOUNT", "N", 8, 2), ("JOINED", "D", 8, 0), ("ACTIVE", "L", 1, 0)]
 
+# '<' in the struct formats: low byte first, without gaps. B is 1 byte, H is 2, I is 4, 20x: 20 zeros.
 def main():
+    # (always the same numbers, so that the table is the same everywhere)
     rnd = random.Random(64)
     rec_len = 1 + sum(f[2] for f in FIELDS)
     hdr_len = 32 + 32 * len(FIELDS) + 1

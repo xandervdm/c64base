@@ -1,5 +1,6 @@
 // run.py: -dFD_ARENA=3400 -dPOOL_BYTES_OVERRIDE=2000
 // The file picker (F8 O), and what happens to unsaved changes.
+#define MAIN_END 0xd800                      // (no search results here)
 #include "filestest.h"
 
 __noinline static void picker(void) {

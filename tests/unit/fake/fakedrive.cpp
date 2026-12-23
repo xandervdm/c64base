@@ -9,18 +9,25 @@
 // Faults on demand: full, write protected, unreadable from some place on, or switched off
 // after any number of operations.
 
+// WHY A MADE-UP DRIVE. A test on a real or emulated drive takes seconds, and can't switch the drive
+// off in the middle of the 37th operation. This one does that thousands of times a minute. The
+// price: it is only as right as we know drives to be, so tests/e2e checks with the real thing.
 #include "fakeio.h"
 #include <string.h>
 #include <stdlib.h>
 
+// The status after the last access of each file, like krnio_pstatus in Oscar64's library
 fkerr fk_pstatus[16];
 
+// What the tests can set and look at; see fakeio.h
 bool fd_can_p, fd_cbm, fd_protected, fd_dead, fd_bad_quiet, fd_link_broken;
 unsigned fd_quota, fd_bad_at;
 long fd_ops, fd_die_at;
 const char* fd_bad_file;
 char fd_max_open;
 
+// The files. Their contents lie one after another in 'arena', and 'used' is where the last one
+// ends.
 static const char MAXF = 16;
 static FakeFile files[MAXF];
 
@@ -33,6 +40,7 @@ static char arena[FD_ARENA];
 #pragma bss(bss)
 static unsigned used;
 
+// What the drive and the KERNAL know about an open file
 struct Chan {
     bool open;
     char dev, sa;
@@ -41,9 +49,16 @@ struct Chan {
     unsigned pos;
     bool ended;              // gave its last byte, or an error: the drive has closed it
 };
+// How often the program asked for more after the end, and how many files may be open
 unsigned fd_hangs;
 char fd_channels = 15;
+bool fd_printer;
+char fd_paper[FD_PAPER];
+unsigned fd_paper_n;
+char fd_more_files;
 static Chan chans[16];
+// nam: the name set last; in_ch: the file being read; io_status: how the last byte went;
+// bp: place in the block buffer
 static const char* nam;
 static char in_ch;
 static fkerr io_status;
@@ -52,6 +67,7 @@ static char stat_pos[2];
 static char block[256];          // the block buffer ("#")
 static unsigned bp;
 
+// The message that reading the command channel will give
 static void set_status(char dev, const char* s) {
     strcpy(status[dev - 8], s);
     stat_pos[dev - 8] = 0;
@@ -64,6 +80,7 @@ static bool alive(void) {
     return !fd_dead;
 }
 
+// Two empty drives that work
 void fd_reset(void) {
     for (char i = 0; i < MAXF; i++) files[i].name[0] = 0;
     for (char i = 0; i < 16; i++) { chans[i].open = false; fk_pstatus[i] = KRNIO_OK; }
@@ -74,11 +91,15 @@ void fd_reset(void) {
     fd_die_at = -1;
     fd_bad_file = nullptr;
     fd_max_open = 0;
+    fd_printer = false;
+    fd_paper_n = 0;
+    fd_more_files = 0;
     set_status(8, "00, OK,00,00");
     set_status(9, "00, OK,00,00");
     io_status = KRNIO_OK;
 }
 
+// Switched off and on again: what was on the disks is still there, everything else is forgotten
 void fd_power_cycle(void) {
     for (char i = 0; i < 16; i++) { chans[i].open = false; fk_pstatus[i] = KRNIO_OK; }
     fd_dead = fd_protected = fd_bad_quiet = false;
@@ -95,6 +116,7 @@ FakeFile* fd_find(const char* name, char dev) {
     return nullptr;
 }
 
+// Delete a file, and close the gap it leaves in the arena
 static void drop(FakeFile* f) {
     char* end = f->data + f->len;
     memmove(f->data, end, arena + used - end);
@@ -104,6 +126,7 @@ static void drop(FakeFile* f) {
     f->name[0] = 0;
 }
 
+// A new, empty file, at the end of the arena
 static FakeFile* make(const char* name, char dev, char type) {
     for (char i = 0; i < MAXF; i++)
         if (!files[i].name[0]) {
@@ -136,6 +159,7 @@ static void to_end(FakeFile* f) {
     f->data = t + rest;
 }
 
+// Add n bytes to the last file. False if the disk is full.
 static bool grow(FakeFile* f, const char* d, unsigned n) {
     if (used + n > fd_quota || used + n > FD_ARENA) return false;
     memcpy(f->data + f->len, d, n);
@@ -144,6 +168,7 @@ static bool grow(FakeFile* f, const char* d, unsigned n) {
     return true;
 }
 
+// For the tests: put a file on drive 8
 FakeFile* fd_put(const char* name, const char* data, unsigned len, char type) {
     FakeFile* f = fd_find(name);
     if (f) drop(f);
@@ -166,12 +191,15 @@ char fd_open_channels(void) {
 
 // ---- Blocks (fd_cbm) -----------------------------------------------------------
 
+// Our made-up disk has file i on track i + 1. The real order doesn't matter to the library: it
+// follows the links, wherever they lead.
 static FakeFile* track_file(char t) {
     return t >= 1 && t <= MAXF && files[t - 1].name[0] ? files + t - 1 : nullptr;
 }
 
 static char dir_blocks[MAXF];     // the block counts in the directory
 
+// Make block t/s from the files: the directory on track 18, or 254 bytes of a file behind a link
 static bool load_block(char t, char s) {
     memset(block, 0, 256);
     if (t == 18 && s == 0) { block[0] = 18; block[1] = 1; block[2] = 'A'; return true; }
@@ -200,6 +228,7 @@ static bool load_block(char t, char s) {
     return true;
 }
 
+// The other way round. A link must never be changed: on a real disk that would cut a file in two.
 static bool store_block(char t, char s) {
     if (t == 18) {
         if (s < 1 || s > 2) return false;
@@ -218,6 +247,7 @@ static bool store_block(char t, char s) {
 
 // ---- Commands ----------------------------------------------------------------------
 
+// Does the name fit "DBFIX*"?
 static bool match(const char* pat, const char* name) {
     while (*pat && *pat != '*') { if (*pat != *name) return false; pat++; name++; }
     return *pat == '*' || !*name;
@@ -239,6 +269,7 @@ __noinline static void numbers(void) {
     }
 }
 
+// "P": go to a place in an open file, as an SD2IEC can
 __noinline static void cmd_position(char dev) {
     for (char i = 0; i < 16; i++)
         if (fd_can_p && chans[i].open && chans[i].dev == dev && chans[i].sa == cmd[1] && chans[i].f) {
@@ -250,6 +281,7 @@ __noinline static void cmd_position(char dev) {
     set_status(dev, "30,SYNTAX ERROR,00,00");
 }
 
+// U1 read a block, U2 write it, B-P go to a place in the buffer
 __noinline static void cmd_block(char dev) {
     if (!fd_cbm) { set_status(dev, "31,SYNTAX ERROR,00,00"); return; }
     if (cmd[0] == 'U') for (char i = 63; i > 3; i--) cmd[i] = cmd[i - 1];    // as long as "B-P:"
@@ -263,11 +295,13 @@ __noinline static void cmd_block(char dev) {
     set_status(dev, ok ? "00, OK,00,00" : "66,ILLEGAL TRACK OR SECTOR,00,00");
 }
 
+// Is the file open?
 static bool is_busy(FakeFile* f) {
     for (char k = 0; k < 16; k++) if (chans[k].open && chans[k].f == f) return true;
     return false;
 }
 
+// S: delete files
 __noinline static void cmd_scratch(char dev) {
     if (fd_protected) { set_status(dev, "26,WRITE PROTECT ON,18,00"); return; }
     for (char i = 0; i < MAXF; i++) {
@@ -279,6 +313,7 @@ __noinline static void cmd_scratch(char dev) {
     set_status(dev, "01, FILES SCRATCHED,01,00");
 }
 
+// R0:NEW=OLD
 __noinline static void cmd_rename(char dev) {
     char* eq = strchr(cmd, '=');
     *eq = 0;
@@ -289,6 +324,7 @@ __noinline static void cmd_rename(char dev) {
     else { strcpy(f->name, cmd + 3); set_status(dev, "00, OK,00,00"); }
 }
 
+// What was written to the command channel
 __noinline static void command(char dev, const char* c, int n) {
     if (n > 58) { set_status(dev, "32,SYNTAX ERROR,00,00"); return; }
     memcpy(cmd, c, n);
@@ -301,8 +337,11 @@ __noinline static void command(char dev, const char* c, int n) {
     else set_status(dev, "31,SYNTAX ERROR,00,00");
 }
 
+#ifndef FD_DIR
+#define FD_DIR 700
+#endif
 // The directory, which a drive sends as if it were a BASIC program (sa 98 reads it)
-static char dir_text[700];
+static char dir_text[FD_DIR];
 static unsigned dir_len;
 static void d_ch(char c) { dir_text[dir_len++] = c; }
 static void d_str(const char* s) { while (*s) d_ch(*s++); }
@@ -319,6 +358,9 @@ __noinline static void directory(char dev) {
         d_ch(files[i].open_w ? '*' : ' ');
         d_str(files[i].type == 'S' ? "SEQ" : "PRG"); d_ch(0);
     }
+    for (char i = 0; i < fd_more_files; i++) {          // (only listed: more than we have room for)
+        d_line(1); d_str("\"FILE"); d_ch('0' + i / 10); d_ch('0' + i % 10); d_str(".DBF\" PRG"); d_ch(0);
+    }
     d_line(123); d_str("BLOCKS FREE."); d_ch(0);
     d_ch(0); d_ch(0);
 }
@@ -327,11 +369,14 @@ __noinline static void directory(char dev) {
 
 void fk_setnam(const char* name) { nam = name; }
 
+// Like the KERNAL's OPEN: it says yes even when the drive has an error to report, and only the
+// drive's status tells the truth. Programs that forget to ask are found out here.
 bool fk_open(char fnum, char device, char channel) {
     fk_pstatus[fnum] = KRNIO_OK;
     Chan& c = chans[fnum];
     if (c.open) return false;                        // 2 FILE OPEN
     c.ended = false;
+    if (device == 4 && fd_printer) { c.open = true; c.dev = 4; c.sa = channel; c.f = nullptr; io_status = KRNIO_OK; return true; }
     if ((device != 8 && device != 9) || !alive()) {
         io_status = KRNIO_NODEVICE;
         fk_pstatus[fnum] = KRNIO_NODEVICE;
@@ -420,6 +465,7 @@ bool fk_chkin(char fnum) {
 
 void fk_clrchn(void) { in_ch = 0; }
 
+// One byte of whatever is open: status, directory, block buffer or file
 static char read_byte(void) {
     Chan& c = chans[in_ch];
     if (fd_dead || !in_ch) { io_status = KRNIO_NODEVICE; return 13; }
@@ -487,6 +533,11 @@ int fk_write(char fnum, const char* data, int n) {
     if (!c.open) return -1;
     if (!alive()) { fk_pstatus[fnum] = io_status = KRNIO_NODEVICE; return -1; }
     io_status = KRNIO_OK;
+    if (c.dev == 4) {
+        for (int i = 0; i < n && fd_paper_n < sizeof(fd_paper) - 1; i++) fd_paper[fd_paper_n++] = data[i];
+        fd_paper[fd_paper_n] = 0;
+        return n;
+    }
     if (c.sa == 15) { command(c.dev, data, n); return n; }
     if (!c.f) {
         if (c.sa != 4) { io_status = KRNIO_TIMEOUT; return 0; }

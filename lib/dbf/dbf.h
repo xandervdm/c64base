@@ -55,20 +55,50 @@
 // Note: saving keeps the table's date, so after Table::save() always rebuild
 // and save the index (the application does this).
 
+// A SMALL PROGRAM WITH IT, to list the first field of every record:
+//
+//     #include <dbf/dbf.h>
+//     #include <stdio.h>
+//     #pragma region(main, 0x0a00, 0xa000, , , {code, data, bss, heap, stack, dbf_fcode, dbf_fdata, dbf_scode, dbf_sdata})
+//     Dbf::Table t;                        // global: it is over 2 KB, too big for the stack
+//     char text[256];
+//     int main(void) {
+//         if (t.open("CUSTOMER.DBF", 8) != Dbf::OK) { printf("%s\n", t.last_status()); return 1; }
+//         for (word r = 0; r < t.record_count(); r++) {
+//             if (t.read_record(r) != Dbf::OK) break;
+//             t.format_field(0, text);
+//             printf("%s\n", text);
+//         }
+//         t.close();
+//         return 0;
+//     }
+//
+// To change something: attach_work_buffer() after open(), then for each change read_record(),
+// set_field_text() and write_record(), and one save() at the end.
 #ifndef DBF_H
 #define DBF_H
 
 #include <c64/types.h>
 
+// SETTINGS. Each can be changed by defining it before this file is included ('#ifndef': only if the
+// program hasn't). Since Oscar64 compiles dbf.cpp as a file of its own, the program must then set
+// it there too; src/soft80_build.cpp shows that for the other library.
+//
+// Fields a table can have; each takes 34 bytes of memory (32 + 2 for its place).
 #ifndef DBF_MAX_FIELDS
 #define DBF_MAX_FIELDS   32
 #endif
+// Longest record, in bytes: the size of rec_buf.
 #ifndef DBF_MAX_RECORD
 #define DBF_MAX_RECORD   1024
 #endif
+// How many characters of a field are used for sorting and finding. Two values that only differ
+// after that are kept in the order of their record numbers.
 #ifndef DBF_KEY_LEN
 #define DBF_KEY_LEN      10
 #endif
+// The KERNAL knows open files by a number the program chooses. The same number is used here as the
+// secondary address, the drive's own name for the channel, so there is only one to remember.
 // KERNAL logical file numbers used by the library
 #ifndef DBF_LFN_DATA
 #define DBF_LFN_DATA     2
@@ -127,6 +157,7 @@
 #define DBF_TEMP_NAME    "DBFSAVE.TMP"
 #endif
 
+// (byte is unsigned char, word is unsigned int, 16 bits, and unsigned long has 32.)
 namespace Dbf {
 
 // dBASE III field descriptor as stored on disk (32 bytes)
@@ -140,6 +171,9 @@ struct FieldDesc {
 };
 
 // dBASE III file header (32 bytes)
+// The members are exactly where dBASE put them, so sizeof(Header) bytes can be read straight into
+// it. This works because the compiler leaves no gaps, and because the 6502, like the PCs dBASE was
+// written for, keeps the low byte of a number first.
 struct Header {
     byte version;
     byte year;             // years since 1900
@@ -160,16 +194,21 @@ struct Reader {
     bool          is_open;
 };
 
+// The channel must have been opened with krnio_open(). These two are the only way in and out for
+// all the data of tables and indexes, so they decide how fast the library is.
 // Read up to n bytes from the open file lfn, fast; returns how many there were. dst nullptr:
 // throw them away. krnio_pstatus[lfn] is KRNIO_EOF after the last byte of the file.
 word serial_read(byte lfn, char* dst, word n);
 int  serial_write(byte lfn, const char* src, int n);
 
+// One line of an index: the start of the field's value, and the number of the record that has it.
+// Sorting these 12 byte entries instead of whole records is the point of an index.
 struct IndexEntry {
     char key[DBF_KEY_LEN];
     word rec_no;
 };
 
+// Nearly every function returns one of these. There are no exceptions: they cost too much memory.
 enum Error {
     OK = 0,
     ERR_NOT_OPEN,
@@ -207,10 +246,13 @@ Error check_field(const FieldDesc& f);
 // Bytes per record of a field list, including the deletion flag.
 unsigned record_length(const FieldDesc* fields, byte n);
 
+// One open table. All of its memory is inside the object, apart from the work buffer; there is no
+// malloc(). Records are numbered from 0 here (the program shows them from 1, like dBASE).
 class Table {
 public:
     Header      hdr;               // hdr.record_count includes records added since opening
     FieldDesc   fields[DBF_MAX_FIELDS];
+    // where each field starts in rec_buf; worked out once in open()
     word        field_offset[DBF_MAX_FIELDS];
     byte        num_fields;
 
@@ -290,7 +332,7 @@ public:
     // fit and were cut or cleared. Needs no unsaved changes (ERR_RANGE) and
     // room for a second copy on the drive: like save() it writes DBF_TEMP_NAME
     // first and only then replaces the original. 'buf' must hold a record of
-    // the new structure; 'progress' (may be null) is called now and then.
+    // the new structure; 'progress' (required; it may do nothing) is called now and then.
     // On success the table is closed: open() it again.
     Error restructure(const FieldDesc* fields, const byte* from, byte n, char* buf,
                       word* lost, void (*progress)(word done, word total));
@@ -332,28 +374,43 @@ public:
     char*         ahead_buf;
 
 private:
+    // ---- Private: the state of the table ----
+    // open() succeeded and close() wasn't called
     bool          opened;
+    // the drive understood the P command, see try_position()
     bool          can_position;
+    // drive number, 8 to 11
     byte          dev;
+    // number of the record in rec_buf; NO_RECORD or NEW_RECORD if it is none from the table
     word          cur_rec;
     word          disk_count;  // records in the file on disk
     Reader        data;        // the table file
+    // the program's memory, see attach_work_buffer(), and its size in bytes
     char*         work_buf;
     unsigned      work_size;
+    // true: work_buf holds the whole table. False: change slots, and records read ahead
     bool          in_cache;
     word          ahead_first;          // number of the first record read ahead
+    // something was changed since the last save
     bool          dirty;
     word          slot_count;  // change slots in use (when not cached)
+    // and how many there is room for
     word          slot_max;
+    // the file's name (at most 16 characters on a Commodore disk), and the drive's last message
     char          fname[17];
     char          status[40];
     byte          changed[DBF_CHANGE_BITS / 8];   // records changed in RAM (cached tables)
+    // how the last save() went, for saved_in_place()
     bool          last_in_place;
+    // save_in_place() has one block of the file in the drive's buffer. Which one: track and sector
+    // (blk_t, blk_s) and its number in the file (blk_idx, from 0); nxt_t, nxt_s: the block after
+    // it; blk_dirty: the buffer was changed and not written back yet.
     // in-place save state
     byte          blk_t, blk_s, nxt_t, nxt_s;
     word          blk_idx;
     bool          blk_dirty;
 
+    // What these do is described above each one in dbf.cpp.
     bool  open_on(Reader& r);
     bool  try_position(Reader& r, unsigned long pos);
     char* slot_data(word slot) const;
@@ -374,6 +431,9 @@ private:
     bool  blk_patch(unsigned long pos, const char* src, word n);
 };
 
+// The records of a table in the order of one field. It is a list of IndexEntry, sorted by key: to
+// find a value, look in the middle, and go on with the half it must be in. 5,000 entries take 13
+// steps that way.
 class Index {
 public:
     // 'storage' must hold 'cap' entries (12 bytes each with the default key length)
@@ -432,14 +492,18 @@ public:
 
 private:
     IndexEntry* entries;    // RAM: the index; paged: the window, then the notes
+    // how many entries fit in the storage
     word        capacity;
     word        n;          // entries (paged: in the file)
+    // the field, and whether the index is paged
     byte        fld;
     bool        pg;
     // paged
+    // the table (for its drive), and the index file
     Table*      tab;
     Reader      file;
     word        base;       // records when the file was written; higher ones are added
+    // the window holds win_n entries of the file, from number win_first
     word        win_first, win_n;
     word        nd;         // notes: changed or added records with their new keys
 

@@ -1,5 +1,6 @@
 // run.py: -dFD_ARENA=5900 -dPOOL_BYTES_OVERRIDE=1000
 // The command line: the prompt with its keys, from the main loop.
+#define MAIN_END 0xd800                      // (no search results here)
 #include "cmdtest.h"
 
 __noinline static void prompt(void) {

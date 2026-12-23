@@ -21,7 +21,6 @@
 // The expression is not compiled: a FOR condition is read again from the
 // command line for every record. In 'skip' mode an expression is only read, to
 // find where it ends. Values live on a small stack (vs[]); errors set 'err'.
-
 //
 // HOW A COMMAND RUNS, using LIST LASTNAME FOR BALANCE > 1000 as the example:
 //
@@ -43,6 +42,24 @@
 // Texts are not copied where that can be avoided: a value only points to the record
 // buffer or the command line. New texts (UPPER, joined ones) are made in 'heap', which
 // is emptied before every evaluation.
+// THE GRAMMAR, if you like it in one piece ([ ] = may be left out, { } = any number of times):
+//
+//     expr      = and_expr { .OR. and_expr }
+//     and_expr  = not_expr { .AND. not_expr }
+//     not_expr  = .NOT. not_expr | relation
+//     relation  = sum_expr [ (= == <> < <= > >= $) sum_expr ]
+//     sum_expr  = term { (+ -) term }
+//     term      = unary { (* /) unary }
+//     unary     = - unary | [+] primary
+//     primary   = number | text | .T. | .F. | field | function ( expr {, expr} ) | ( expr )
+//
+// Every line is a function below, and does what its line says: that is all there is to
+// recursive descent. "2 + 3 * 4" comes out right because sum_expr() asks term() for its right
+// side, and term() doesn't come back before it has done the multiplication.
+//
+// READING GUIDE. next() cuts up the line, expr() and the functions above it calculate, visit()
+// goes through the records, execute() ties it together. This is a small programming language in
+// 1,500 lines; adding a function means a name in fn_names[], a number in the enum and a "case".
 #include "app.h"
 #include <string.h>
 #include <stdlib.h>
@@ -92,6 +109,8 @@ static char* const line_buf   = (char*)(CMD_BUFFERS + 936);                 // 8
 
 // ---- State (overlay data: set again whenever the overlay is loaded) ---------------
 
+// (All have a value, even if it is 0: that puts them in the overlay's file. Without one they would
+// take memory in the resident part, which is needed for other things.)
 static byte ox = 0, oy = 0;          // output cursor
 static byte lines = 0;               // lines output by this command (paging)
 static bool stop = false;            // RUN/STOP
@@ -101,6 +120,8 @@ static char err_name[12] = "";
 
 static const char* lp = nullptr;     // lexer: next character
 static const char* tok_at = nullptr; // where the current token starts
+// The current token: its kind (T_...), and for a name, a number (value and decimals) or a text
+// (where it is and how long), what it is exactly.
 static byte tok = 0;
 static char tname[12] = "";
 static long tnum = 0;
@@ -111,11 +132,16 @@ static byte tlen = 0;
 static bool skip = false;            // only read expressions
 static byte depth = 0;               // expressions inside each other, see too_deep()
 static byte vsp = 0;                 // value stack pointer
+// bytes of 'heap' in use
 static word heap_used = 0;
+// the record that is in rec_buf now, for RECNO()
 static word cur_rec = 0;
 
 // What the clauses of the command said. col_src/col_end and rep_field hold its
 // expressions and fields.
+// scope: which records (SC_...), and the n of NEXT n or RECORD n; for_src: where the condition
+// starts in the command line; off_clause: OFF, no record numbers; ncols: number of expressions;
+// use_fields: there were none, so show the fields; del_flag: DELETE (true) or RECALL
 static byte scope = 0;
 static word scope_n = 0;
 static const char* for_src = nullptr;
@@ -127,6 +153,7 @@ static bool header_done = false;
 static bool del_flag = false;
 static byte to_dev = 0;              // LIST TO: 0 screen only, 4 printer, else a file's drive
 static byte lb_n = 0;                // characters in line_buf
+// logical file number of the printer or file
 static const byte LFN_OUT = 7;
 
 // ---- Output area --------------------------------------------------------------
@@ -173,8 +200,9 @@ static void flush_line() {
 static void newline() {
     ox = 0;
     if (to_dev) flush_line();
+    lines++;
     if (oy < OUT_BOT) { oy++; return; }
-    if (++lines >= OUT_BOT - OUT_TOP && !to_dev) {
+    if (lines >= OUT_BOT - OUT_TOP && !to_dev) {
         // a long listing: pause, then a fresh page (faster than scrolling)
         prompt_text("Press any key to continue, RUN/STOP to stop");
         if (C::get_key() == KEY_STOP) stop = true;
@@ -261,6 +289,7 @@ static const byte dot_tok[] = {T_AND, T_OR, T_NOT, T_TRUE, T_TRUE, T_FALSE, T_FA
 // Division of signed numbers through unsigned ones: the unsigned routine is
 // already in the resident program, the signed one would have to be added there.
 static long sdiv(long a, long b) {
+    // neg: the answer is negative if just one of the two is
     bool neg = (a < 0) != (b < 0);
     unsigned long q = (unsigned long)(a < 0 ? -a : a) / (unsigned long)(b < 0 ? -b : b);
     return neg ? -(long)q : (long)q;
@@ -268,6 +297,7 @@ static long sdiv(long a, long b) {
 
 // number -> digits (no 0), at most 10
 static byte digits(unsigned long u, char* t) {
+    // r: the digits as they come, last one first
     char r[11];
     byte n = 0;
     do { r[n++] = '0' + (byte)(u % 10); u /= 10; } while (u);
@@ -277,6 +307,7 @@ static byte digits(unsigned long u, char* t) {
 
 // Multiply by ten, watching for numbers that get too big.
 static long mul10(long v) {
+    // (a long goes up to 2,147,483,647)
     if (v > 214748364L || v < -214748364L) { fail("Numeric overflow"); return v; }
     return v * 10;
 }
@@ -291,6 +322,7 @@ static long add_digit(long v, byte d) {
 // a + b, watching for the same (the sum would silently change its sign)
 static long add(long a, long b) {
     long s = a + b;
+    // Two numbers with the same sign must give a sum with that sign. If not, it didn't fit.
     if ((a < 0) == (b < 0) && (s < 0) != (a < 0)) fail("Numeric overflow");
     return s;
 }
@@ -310,6 +342,7 @@ static void next() {
     if (is_dig(c) || (c == '.' && is_dig(lp[1]))) {
         tnum = 0;
         tdec = 0;
+        // frac: we are behind the point
         bool frac = false;
         while (is_dig(*lp) || (*lp == '.' && !frac)) {
             if (*lp == '.') frac = true;
@@ -345,6 +378,7 @@ static void next() {
     }
     const char* p = strchr(single, c);
     if (p) { tok = single_tok[p - single]; return; }
+    // eq: the next character is "=", as in <= >= == !=
     bool eq = *lp == '=';
     if (c == '=') { tok = eq ? T_EQEQ : T_EQ; if (eq) lp++; return; }
     if (c == '!') { tok = eq ? T_NE : T_NOT; if (eq) lp++; return; }
@@ -397,6 +431,7 @@ static Val* push() {
     return v;
 }
 
+// The value on top of the stack.
 static Val* top() { return vs + vsp - 1; }
 
 // n bytes for a text that lives until the next evaluation.
@@ -442,6 +477,8 @@ static bool parse_num(const char* s, byte n, byte dec, long& out) {
     if (n && (*s == '-' || *s == '+')) { s++; n--; }
     long v = 0;
     byte d = 0;
+    // d: decimals so far; extra: there were more than fit; round_up: the first of those was 5 or
+    // more
     bool frac = false, round_up = false, extra = false;
     for (byte i = 0; i < n; i++) {
         char c = s[i];
@@ -468,6 +505,7 @@ static bool fmt_num(long v, byte vdec, byte dec, byte width, char* o) {
     while (vdec < dec) { v = mul10(v); vdec++; }
     bool neg = v < 0;
     unsigned long u = neg ? -v : v;
+    // t: the text from back to front, because dividing by 10 gives the last digit first
     char t[20];
     byte n = 0;
     do {
@@ -507,6 +545,7 @@ static int field_no(const char* name) {
 // The value of field f in the current record.
 static void field_val(byte f, Val* v) {
     const Dbf::FieldDesc& fd = table.field(f);
+    // raw: the field as it is in the record
     const char* raw = table.rec_buf + table.field_offset[f];
     byte w = fd.length;
     if (fd.type == 'N' || fd.type == 'F') {
@@ -527,6 +566,8 @@ static void field_val(byte f, Val* v) {
 
 // ---- Expressions -------------------------------------------------------------------
 
+// (Only announced here: primary() needs it for what is inside parentheses, and it needs primary().
+// Something in this circle has to be used before it is written down.)
 static void expr();
 
 // A ")" must follow.
@@ -561,6 +602,7 @@ static int arg_int(Val* a, byte argc, byte i, int dflt) {
 // Function call: name in tname, lexer at the name. Result on the stack.
 static void function() {
     byte f = 0;
+    // f: which function; base: where its arguments start on the stack; argc: how many there are
     while (f < F_COUNT && strcmp(fn_names[f], tname)) f++;
     if (f == F_COUNT) fail_name("Unknown function", tname);
     next();                                   // (
@@ -603,6 +645,8 @@ static void function() {
         break;
     case F_SUBSTR: case F_LEFT: case F_RIGHT: {
         if (!check(&x, 'C')) break;
+        // start: from 1, like in dBASE; cnt: how many characters. LEFT and RIGHT are kinds of
+        // SUBSTR.
         int start, cnt;
         if (f == F_SUBSTR) {
             start = arg_int(a, argc, 1, 1);
@@ -660,6 +704,8 @@ static void function() {
     case F_YEAR: case F_MONTH: case F_DAY:
         if (!check(&x, 'D')) break;
         {
+            // A date is the number YYYYMMDD: dividing by 100 takes the day off, the remainder is
+            // it.
             unsigned long u = x.n;
             set_num(r, f == F_YEAR ? u / 10000 : f == F_MONTH ? (u / 100) % 100 : u % 100, 0);
         }
@@ -689,6 +735,8 @@ static void primary() {
         expr();
         need_rp();
     } else if (tok == T_ID) {
+        // A name with "(" behind it is a function, otherwise a field. The lexer has read the name,
+        // so look ahead, without using anything up.
         const char* p = lp;
         while (*p == ' ') p++;
         if (*p == '(') { function(); return; }
@@ -739,6 +787,7 @@ static bool idle() { return skip || failed; }
 
 // a = a * b, exact, then rounded to at most 4 decimals. The product can have 20 digits, more
 // than a long: so it is made digit by digit, as on paper.
+// mx, my: the digits of both; mp: the product, first digit first
 static char mx[11] = {0}, my[11] = {0};
 static byte mp[22] = {0};
 static void multiply(Val* a, Val* b) {
@@ -753,6 +802,7 @@ static void multiply(Val* a, Val* b) {
             mp[i + j + 1] = t % 10;
             mp[i + j] += t / 10;
         }
+    // 1.25 * 0.5 = 0.625: the decimals of both together
     byte dec = a->dec + b->dec;
     byte drop = dec > 4 ? dec - 4 : 0;               // digits to leave out at the end
     long v = 0;
@@ -779,6 +829,8 @@ static void term() {
             // at least 2 decimals (dBASE's SET DECIMALS TO 2)
             byte want = a->dec > b->dec ? a->dec : b->dec;
             if (want < 2) want = 2;
+            // Make the first number bigger before dividing, so the whole number that comes out has
+            // the decimals in it: 10 / 4 becomes 1000 / 4 = 250, which with 2 decimals is 2.50.
             for (byte k = want + b->dec - a->dec; k; k--) a->n = mul10(a->n);
             if (failed) return;
             // rounded: one more if the rest is at least half of the divisor
@@ -831,6 +883,7 @@ static void relation() {
     Val* a = binary();
     Val* b = a + 1;
     if (idle()) return;
+    // c: -1, 0 or 1 for smaller, equal, bigger; what that means for the operator is at the end
     int c = 0;
     if (op == T_DOLLAR) {
         // a contained in b (any case)
@@ -902,6 +955,8 @@ static void expr() {
 
 // Evaluate the expression at 'src' (for the record in rec_buf): vs[0].
 static Val* eval_at(const char* src) {
+    // Nothing of the last evaluation is needed any more, so all memory is free again: no need to
+    // keep track of single texts.
     heap_used = 0;
     vsp = 0;
     depth = 0;
@@ -994,6 +1049,7 @@ static byte clause_word() {
 
 // Scope and condition clauses. True if one was read.
 static bool clause() {
+    // c: 1 ALL, 2 REST, 3 NEXT, 4 RECORD, 5 FOR, 6 OFF, 7 TO
     byte c = clause_word();
     if (!c) return false;
     next();
@@ -1042,6 +1098,7 @@ static bool cond_true(bool has, const char* src) {
 static word visit(bool def_all, bool modifies, bool (*fn)(word rec)) {
     word t = total();
     if (!t) { fail("No records"); return 0; }
+    // sc, n: the scope to use, with the default filled in; first, count: the positions to visit
     byte sc = scope;
     word n = scope_n;
     if (sc == SC_DEFAULT) {
@@ -1059,6 +1116,8 @@ static word visit(bool def_all, bool modifies, bool (*fn)(word rec)) {
     }
     // Changes in index order can move records in the index: go by record
     // number for ALL, or note the records of REST/NEXT first.
+    // Imagine REPLACE LASTNAME WITH "Aa" while going through the records by LASTNAME: every record
+    // changed moves to the front, and the ones behind it are skipped or done twice.
     bool natural = modifies && sc == SC_ALL && !filtered && use_index;
     bool noted = modifies && !natural && !filtered && use_index && sc != SC_RECORD;
     if (noted) {
@@ -1174,6 +1233,7 @@ static bool open_file() {
     for (byte tries = 0; ; tries++) {
         krnio_setnam(cmd);
         krnio_open(LFN_OUT, to_dev, 6);
+        // (63 is FILE EXISTS)
         byte st = table.drive_status(nullptr, 0);
         if (st < 20) return true;
         krnio_close(LFN_OUT);
@@ -1333,6 +1393,7 @@ static void cmd_sum() {
 
 // Go to a record by its number.
 static void go_record(word rec) {
+    // p: its position in what is shown now, if it is
     word p = pos_of(rec);
     if (rec >= table.record_count()) fail("No such record");
     else if (p >= total() || rec_at(p) != rec) fail("Not in the search result");
@@ -1399,6 +1460,7 @@ static bool execute() {
     cur_rec = total() ? rec_at(pos) : 0;
 
     rewind_to(cmdline);
+    // v: which verb, 12 if none
     byte v = 0;
     while (v < 12 && !kw(verbs[v])) v++;
     if (tok == T_END) return true;
@@ -1443,6 +1505,7 @@ __noinline static void prompt_loop() {
     C::set_attr(0, ROW_HELP, 80, COL_BAR_FG, COL_BAR_BG);
     C::print_field(0, ROW_HELP,
         " Commands: LIST DISPLAY REPLACE DELETE COUNT SUM GO HELP  \x18-Last  STOP-Back", 80);
+    // hist: which remembered command is shown; HIST_N: none, a new one
     byte hist = HIST_N;
     for (;;) {
         title_bar();
@@ -1490,6 +1553,8 @@ __noinline void dot_prompt() {
         sta __sp
         lda #>CMD_STACK_TOP
         sta __sp + 1
+        // (In here the program runs on the other stack. It must be a JSR to a function that isn't
+        // "inlined", so that all of it, and nothing else, uses that stack.)
         jsr prompt_loop
         lda old_sp
         sta __sp

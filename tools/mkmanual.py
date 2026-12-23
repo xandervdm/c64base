@@ -4,6 +4,7 @@ Needs pandoc and Google Chrome (or Chromium)."""
 import os, re, shutil, subprocess, sys
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 
+# The looks of the printed page
 CSS = """
 @page { size: A4; margin: 18mm 18mm 20mm; }
 body { font: 10.5pt/1.45 Helvetica, Arial, sans-serif; color: #1a1a1a; }
@@ -26,6 +27,7 @@ blockquote { border-left: 4px solid #e8b800; background: #fffbe8; margin: 10pt 0
 a { color: #2a35c9; text-decoration: none; } hr { border: 0; border-top: 1px solid #ccc; }
 """
 
+# Markdown -> HTML (pandoc) -> PDF (Chrome's "print")
 browsers = ['google-chrome', 'chromium', 'chromium-browser',
             '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
 chrome = next((p for p in map(shutil.which, browsers) if p), None)

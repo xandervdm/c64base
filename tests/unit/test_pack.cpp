@@ -1,5 +1,6 @@
 // run.py: -dFD_ARENA=3400 -dPOOL_BYTES_OVERRIDE=2100
 // Packing with the main program, and leaving it with unsaved changes.
+#define MAIN_END 0xd800                      // (no search results here)
 #include "filestest.h"
 
 __noinline static void packing(void) {

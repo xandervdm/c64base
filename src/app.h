@@ -40,14 +40,22 @@
 // #pragma data(name) lines in the .cpp files choose the pile for what follows. This
 // region is the part of the program that is always in memory. There is no heap: nothing
 // is allocated while the program runs.
+// WHY THESE ADDRESSES. BASIC is switched off, so RAM goes on from $0801 to $CFFF without a break.
+// The program that is always there takes the first part, overlays the middle, and tables what is
+// left. Making one part bigger makes another smaller; the numbers here are the result of moving
+// the borders until everything fitted.
 #pragma region(main, 0x0880, 0x6900, , , {code, data, bss, heap, stack})
 #pragma heapsize(0)
+// The stack is for local variables of functions that call themselves, and for saved registers.
+// Other locals get a fixed place ("static stack"), which is faster on a 6502: it has no quick way
+// to reach something at an offset from a stack pointer.
 #pragma stacksize(656)
 
 // All overlays are made to run at the same address, so only one can be in memory.
 // "overlay(cbfile, 1)" gives the file name CBFILE and the bank number 1 (just a label;
 // there are no real memory banks). Each has a section for its stamp, which must come
 // first, one for code and one for constant data.
+// (name of the .prg file, bank number; region: from, to, flags, bank, the sections in it)
 // Overlay 1: file handling (open, index build/load/save, save, pack, menu)
 #pragma overlay(cbfile, 1)
 #pragma section(ostamp1, 0)
@@ -104,6 +112,7 @@
 // $A400-$ABFF: CBFORM's design (not in its file)
 #define FORM_BUFFERS 0xa400
 
+// (The preprocessor can't read them from the #pragma lines.)
 // These must agree with the regions above.
 #define OVL_START   0x6900
 #define OVL_END     0xac00
@@ -123,21 +132,26 @@
 
 // Every overlay starts with this stamp; a stale overlay file from an older
 // build is detected and refused instead of crashing.
+// (__DATE__ and __TIME__ are the moment of compiling. All parts are compiled in one go, so they
+// get the same.)
 #define BUILD_STAMP "C64BASE " __DATE__ " " __TIME__
 
 // Shown on the start screen and at the dot prompt
 #define APP_VERSION "0.9"
 
 using namespace Soft80;
+// C::print_at(...) is shorter to write than Console::print_at(...).
 typedef Console C;
 
 // ---- Configuration -----------------------------------------------------
 
+// the drive for the very first start
 static const byte     DEVICE      = 8;
 static const word     INDEX_SPARE = 64;     // room for added records in a RAM index before the next save
 // The pool is shared by the index (as many entries as the table needs) and the
 // table work buffer (the whole table if it fits, otherwise changed records).
 #ifndef POOL_BYTES_OVERRIDE
+// (8 KB at $AC00, less the search conditions: 19 fields of 40 characters and a 0)
 static const unsigned POOL_BYTES  = 0x2000 - 19 * 41;
 #else
 static const unsigned POOL_BYTES  = POOL_BYTES_OVERRIDE;
@@ -163,7 +177,9 @@ static const byte     SPEC_LEN    = 40;     // longest search condition per fiel
 
 // Which colour is used for what. The names say what is shown, so the look can be
 // changed here in one place.
-// Colours
+// FG is the ink, BG the paper. BAR: title and key lines. DIM: frames and quiet messages.
+// FIELD: a field on the form, EDIT: the one being typed in. SEL: the highlighted row of the
+// list. MSG and ERR: messages. SPEC: the bars while a search is on.
 static const byte COL_FG       = WHITE;
 static const byte COL_BG       = BLUE;
 static const byte COL_DIM      = LIGHT_BLUE;
@@ -178,7 +194,6 @@ static const byte COL_MSG      = YELLOW;
 static const byte COL_ERR      = LIGHT_RED;
 static const byte COL_SPEC_BG  = LIGHT_GREEN;
 
-// Screen layout
 // Screen lines. The work area between title and message line is redrawn when the view
 // changes; line 23 is for messages and questions, line 24 for the keys.
 static const byte ROW_TITLE  = 0;
@@ -208,6 +223,7 @@ extern bool       form_lossy;     // its .FMT has lines the designer can't keep
 // Where the user is: a position in the order that is shown now, not a record number.
 // rec_at(pos) gives the record.
 extern word       pos;
+// The first position of the page of the list that is on the screen; 0xFFFF: draw it again.
 extern word       drawn_top;
 // A buffer for making up texts, used by everybody. Its contents don't survive a call to
 // a function that shows something.
@@ -267,6 +283,7 @@ word to_word(const char* s);
 void form_name(char* out);
 
 // Search results (stored in the RAM under the I/O area)
+// Record number of match i, and noting it.
 word result_get(word i);
 // copy from / to the RAM under the I/O chips
 void ioram_get(void* dst, const void* src, byte n);

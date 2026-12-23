@@ -15,6 +15,7 @@ Usage:  python3 tools/mkfont.py            (writes lib/soft80/soft80_font.h)
 """
 import os, sys
 
+# code: 8 rows of 4 dots, from the top
 CC65 = {
     '0x20': '.... .... .... .... .... .... .... ....',  #  
     '0x21': '.#.. .#.. .#.. .#.. .... .... .#.. ....',  # !

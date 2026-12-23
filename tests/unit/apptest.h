@@ -12,14 +12,20 @@
 #pragma section(arena, 0, , , bss)
 // (BIG_OVERLAY: for tests with CBFILE, more room for code; the buffers of the other overlays at
 // $F600 aren't needed then)
+#ifndef MAIN_END
+#define MAIN_END 0xd000                      // (above are the search results, up to $D800)
+#endif
 #ifdef BIG_OVERLAY
-#pragma region(main, 0x0a00, 0xd000, , , {code, data, bss, heap, stack, dbf_fcode, dbf_fdata, dbf_scode, dbf_sdata, ostamp1, ocode1, odata1})
+#pragma region(main, 0x0a00, MAIN_END, , , {code, data, bss, heap, stack, dbf_fcode, dbf_fdata, dbf_scode, dbf_sdata, ostamp1, ocode1, odata1})
 #pragma region(arena, 0xdc00, 0xfe00, , , {arena, buffers})
 #else
-#pragma region(main, 0x0a00, 0xd000, , , {code, data, bss, heap, stack, dbf_fcode, dbf_fdata, dbf_scode, dbf_sdata, ostamp1, ocode1, odata1, ostamp2, ocode2, odata2, ostamp3, ocode3, odata3, ostamp4, ocode4, odata4, ostamp6, ocode6, odata6, buffers})
+#pragma region(main, 0x0a00, MAIN_END, , , {code, data, bss, heap, stack, dbf_fcode, dbf_fdata, dbf_scode, dbf_sdata, ostamp1, ocode1, odata1, ostamp2, ocode2, odata2, ostamp3, ocode3, odata3, ostamp4, ocode4, odata4, ostamp6, ocode6, odata6, buffers})
 #pragma region(arena, 0xdc00, 0xf600, , , {arena})
 #endif
-#pragma stacksize(1200)
+#ifndef TEST_STACK
+#define TEST_STACK 1200
+#endif
+#pragma stacksize(TEST_STACK)
 #pragma heapsize(0)
 #pragma compile("main.cpp")
 

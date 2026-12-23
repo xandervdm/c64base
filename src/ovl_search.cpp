@@ -7,7 +7,6 @@
 //   >100  <=5      compare (numbers, dates, text)     a;b    a OR b
 //   10..20         range (numbers and dates; text: >=A..<=M)
 // Dates are typed in the date order setting (F8, D), logical fields as Y or N.
-
 //
 // HOW A SEARCH RUNS. The conditions are kept as typed, in spec[field]. cmd_search()
 // lets the user fill them in, run_search() goes through the records and tests each one
@@ -27,6 +26,9 @@
 //
 // The second half of the file is the CSV export (F8 X). It has nothing to do with
 // searching; this overlay just had room.
+// READING GUIDE. wild() is a small and complete pattern matcher, worth knowing. run_search() shows
+// how to keep the user informed and in control during a long job. ob_put() shows why output is
+// collected before it is written, and ob_char() how text is turned into UTF-8.
 #include "app.h"
 #include <string.h>
 #include <stdlib.h>
@@ -50,6 +52,7 @@ static char upc(char c) {
 // Leading decimal digits as a number (instead of atol, which would be linked
 // into the resident program)
 static long num_of(const char* s) {
+    // (up to 9 digits fit in a long; a date has 8)
     long v = 0;
     while (*s >= '0' && *s <= '9') v = v * 10 + (*s++ - '0');
     return v;
@@ -64,6 +67,7 @@ static bool parse_num(const char* s, byte len, byte dec, long& out) {
     while (i < len && s[i] == ' ') i++;
     if (i < len && (s[i] == '-' || s[i] == '+')) { neg = s[i] == '-'; i++; }
     long v = 0;
+    // digits: how many there were at all; fd: how many after the point
     byte digits = 0, fd = 0;
     while (i < len && s[i] >= '0' && s[i] <= '9') { v = v * 10 + (s[i] - '0'); i++; digits++; }
     if (i < len && s[i] == '.') {
@@ -122,6 +126,8 @@ static bool is_numeric(byte f) {
 // (star_p, star_t); when a later character doesn't match, we go back there and let the
 // ".." take in one character more.
 static bool wild(const char* p, byte pl, const char* t) {
+    // pi, ti: where we are in the pattern and in the text; star_p, star_t: see above (-1: no ".."
+    // yet)
     byte pi = 0, ti = 0;
     int star_p = -1, star_t = 0;
     byte tl = (byte)strlen(t);
@@ -158,6 +164,7 @@ static int text_cmp(const char* a, const char* b, byte bl) {
 
 // ---- Conditions --------------------------------------------------------------------
 
+// the five comparisons: = < <= > >=
 enum { OP_EQ, OP_LT, OP_LE, OP_GT, OP_GE };
 
 // Read an optional comparison operator at s; returns its length
@@ -186,6 +193,7 @@ static bool apply(int c, byte op) {
 static bool compare_one(byte f, byte op, const char* s, byte len, bool& ok) {
     ok = true;
     if (is_numeric(f)) {
+        // want: the value typed by the user; have: the one in the record
         long want, have;
         if (!value_num(f, s, len, want)) { ok = false; return false; }
         if (!field_num(f, have)) return false;          // empty never compares
@@ -208,9 +216,11 @@ static bool test_alt(byte f, const char* s, byte len, bool& ok) {
     while (len && *s == ' ') { s++; len--; }
     while (len && s[len - 1] == ' ') len--;
 
+    // neg: there was a "/": turn the answer round at the end
     bool neg = false;
     if (len && *s == '/') { neg = true; s++; len--; }
 
+    // r: does it match?
     bool r;
     char type = table.field(f).type;
     if (len == 1 && *s == '=') {
@@ -224,6 +234,8 @@ static bool test_alt(byte f, const char* s, byte len, bool& ok) {
         if (!(c == 'Y' || c == 'T' || c == 'N' || c == 'F') || len != 1) { ok = false; return false; }
         r = want ? (v == 'T' || v == 'Y') : (v == 'F' || v == 'N');
     } else {
+        // In a number or a date ".." can only mean a range. In text it stands for any characters,
+        // unless the condition begins with > or <.
         int dots = find_dots(s, len);
         bool ranged = dots >= 0 && (is_numeric(f) || *s == '>' || *s == '<');
         if (ranged) {
@@ -236,6 +248,7 @@ static bool test_alt(byte f, const char* s, byte len, bool& ok) {
                 r = compare_one(f, op, s + n, (byte)dots - n, ok);
                 if (!ok) return false;
             }
+            // hs: where the upper end starts
             byte hs = (byte)dots + 2;
             if (r && hs < len) {
                 byte op;
@@ -261,6 +274,7 @@ static bool test_alt(byte f, const char* s, byte len, bool& ok) {
 
 // Does the record in rec_buf match the condition of field f? (alternatives OR'ed)
 static bool test_field(byte f, bool& ok) {
+    // s: the alternative being tested; semi: the ";" after it, if there is another one
     const char* s = spec[f];
     ok = true;
     for (;;) {
@@ -315,6 +329,8 @@ static bool progress(const char* what, word done, word of) {
 // A table that isn't in RAM is read in file order, which is much faster than
 // jumping around in it; then one pass over the index puts the matches in order.
 void run_search() {
+    // sort: go through the file first and put the matches in order afterwards.
+    // base: how many records to look at; n: matches; nf: fields that can have conditions
     bool sort = use_index && !table.cached();
     word base = use_index && !sort ? index.count() : table.record_count();
     word n = 0;
@@ -330,6 +346,7 @@ void run_search() {
         }
         word rec = use_index && !sort ? index.rec_no(p) : p;
         if (table.read_record(rec) != Dbf::OK) { unread = true; continue; }
+        // All conditions must hold, so the first that doesn't is the end for this record.
         bool match = true;
         for (byte f = 0; f < nf && match; f++) {
             if (!spec[f][0]) continue;
@@ -347,6 +364,7 @@ void run_search() {
         }
     }
     if (sort) {
+        // k: matches that have their place
         word k = 0, count = index.count();
         for (word p = 0; p < count && k < n; p++) {
             if (progress("Putting the matches in order... ", p, count)) break;
@@ -397,6 +415,7 @@ static void search_form() {
             Dbf::date_order == Dbf::DATE_YMD ? "Type conditions, e.g.  Smith   Sm..   >1000   1985-1-1..1989-12-31   =   /x   a;b" :
                                                "Type conditions, e.g.  Smith   Sm..   >1000   1/1/1985..31/12/1989   =   /x   a;b", COL_DIM);
 
+    // f: the field being typed in; up: the way the user is going, to skip memo fields that way
     byte f = 0;
     bool up = false;
     for (;;) {
@@ -432,6 +451,7 @@ static void search_form() {
                 message("No conditions - showing all records", COL_DIM);
                 return;
             }
+            // Look for mistakes before the search, which can take minutes, not after it.
             int bad = first_bad_field();
             if (bad >= 0) {
                 message2("Can't understand the condition for ", table.field((byte)bad).name, COL_ERR);
@@ -465,6 +485,7 @@ static void search_form() {
 // a form of its own (which may leave fields out, or show them narrower).
 void cmd_search() {
     bool list = browse_mode;
+    // (both are put back at the end)
     byte keep = form_n;
     browse_mode = false;
     form_n = 0;
@@ -480,6 +501,7 @@ void cmd_search() {
 static const byte LFN_FILE = 6;
 static const byte LFN_CMD_OTHER = 13;    // command channel of another drive
 
+// secondary address of the export file
 static const byte SA_OUT = 6;
 
 // Unicode of the CP437 letters $80-$AF (accents, currency), for UTF-8 output;
@@ -520,6 +542,8 @@ static void ob_char(byte c) {
     if (c < 0x80) { ob_put(c); return; }
     if (c >= 0xB0) { ob_put('?'); return; }
     unsigned u = cp437_hi[c - 0x80];
+    // UTF-8 writes a character above 127 as two or three bytes. The first one says how many there
+    // are (110xxxxx or 1110xxxx), the others look like 10xxxxxx; the x's are the number's bits.
     if (u < 0x800) {
         ob_put(0xC0 | (u >> 6));
     } else {
@@ -534,6 +558,7 @@ static char ex_status[40] = "";   // the drive's answer (not in buf: message2() 
 // Status of drive 'dev' into ex_status: through the table's command channel, or a
 // short-lived one on another drive
 static byte status_of(byte dev) {
+    // own: the drive's command channel is open already, for the table
     bool own = dev == table.device();
     byte lfn = own ? DBF_LFN_CMD : LFN_CMD_OTHER;
     if (!own) {
@@ -558,12 +583,10 @@ static void dos_cmd(byte dev, const char* cmd) {
     krnio_close(LFN_CMD_OTHER);
 }
 
-// Open 'name' (PETSCII) on 'dev' for writing as LFN_FILE; asks before
-// replacing a file of that name. False (with a message) if it can't.
+// Texts for the export: the DOS command, the file's name as typed, and as shown to the user.
 static char out_cmd[28] = "";     // (overlay variables: locals would be resident)
 static char ex_name[20] = "";
 static char ex_shown[17] = "";
-
 
 // Open 'name' (PETSCII) on 'dev' for writing as LFN_FILE; asks before replacing a file
 // of that name. False (with a message) if it can't.
@@ -597,6 +620,7 @@ static bool open_out(const char* name, byte dev) {
 // F8 X. Asks for a name, then writes a line with the field names and one line per
 // record, in the order and selection shown now, without the deleted records.
 void cmd_export() {
+    // name: with its extension replaced, in the same case
     // file name: the table's, with .csv
     char* name = ex_name;
     name_to_ascii(name, dbf_name);
@@ -654,6 +678,8 @@ void cmd_export() {
         if (table.is_deleted()) continue;
         for (byte f = 0; f < nf; f++) {
             const Dbf::FieldDesc& fd = table.field(f);
+            // v: the field as it is in the record. (format_field() isn't used: it would show dates
+            // and numbers for people, and this file is for programs.)
             const char* v = table.rec_buf + table.field_offset[f];
             byte len = fd.length;
             if (f) ob_put(',');

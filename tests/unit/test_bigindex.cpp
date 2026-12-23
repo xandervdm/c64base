@@ -1,6 +1,6 @@
 // The same for indexes that stay in their file: see test_index.cpp.
 #define PAGED 1
-#define TEST_SPLIT 0x9f00
+#define TEST_SPLIT 0xa280
 #include "indextest.h"
 
 int main() {

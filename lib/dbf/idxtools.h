@@ -15,6 +15,9 @@ static bool entry_less(const IndexEntry& a, const IndexEntry& b) {
 // fit in RAM.
 static void sort(IndexEntry* e, word cnt) {
     if (cnt < 2) return;
+    // gap: how far apart the entries are that are compared: 1, 4, 13, 40 ...; begin with the
+    // largest that is of use. The last round, with 1, is a normal insertion sort, but by then
+    // nearly everything is close to its place.
     word gap = 1;
     while (gap < cnt / 3) gap = gap * 3 + 1;
     for (; gap; gap /= 3) {
@@ -24,6 +27,8 @@ static void sort(IndexEntry* e, word cnt) {
             // (with pointers: calculating places takes a 6502 longer than comparing)
             IndexEntry* from = p - gap;
             if (!entry_less(*p, *from)) continue;
+            // t: the entry being moved down; to: where the hole is; from: the one before it, 'gap'
+            // lower
             IndexEntry t = *p;
             IndexEntry* to = p;
             do {
@@ -48,6 +53,7 @@ static byte idx_cmd(Table& t, const char* a, const char* b) {
 // Open 'name' for writing on DBF_LFN_WRITE, replacing an older file
 static bool idx_create(Table& t, const char* name) {
     idx_cmd(t, "S0:", name);
+    // ("S0:" first, because DOS refuses to write a file that is there already)
     char nm[28];
     strcpy(nm, "0:");
     strcat(nm, name);

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """checkcalls.py - after a build, list calls from the resident program into the
 overlay slot, and calls from one overlay into another (both crash at run time)."""
+# WHY: the compiler doesn't know that only one overlay is in memory at a time. A call to a function
+# in another one compiles without a word, and then jumps into whatever is there. So after each
+# build we read the listing and look at the target of every JSR and JMP.
 import re, sys
 asm = sys.argv[1] if len(sys.argv) > 1 else 'build/c64base.asm'
 lo, hi = 0x6900, 0xac00          # overlay slot (OVL_START, OVL_END in src/app.h)

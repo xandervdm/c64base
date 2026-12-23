@@ -1,0 +1,35 @@
+--- a/oscar64/Compiler.cpp
++++ b/oscar64/Compiler.cpp
+@@ -1,3 +1,4 @@
++#include <stdlib.h>
+ #include "Compiler.h"
+ #include "Scanner.h"
+ #include "Parser.h"
+@@ -1568,6 +1569,27 @@
+ 
+ 	printf("Emulation result %d\n", ecode);
+ 
++	if (const char* cov = getenv("OSCAR_COV"))
++	{
++		FILE* f = fopen(cov, "w");
++		for (int i = 0; f && i < mLinker->mObjects.Size(); i++)
++		{
++			LinkerObject* lo = mLinker->mObjects[i];
++			for (int j = 0; j < lo->mCodeLocations.Size(); j++)
++			{
++				const CodeLocation& c = lo->mCodeLocations[j];
++				if (c.mStart >= c.mEnd) continue;
++				int hit = 0;
++				for (int k = c.mStart; k < c.mEnd; k++)
++					if (emu->mCycles[(lo->mAddress + k) & 0xffff] > 0) hit++;
++				for (const Location* l = &c.mLocation; l; l = l->mFrom)
++					if (l->mFileName)
++						fprintf(f, "%d %d %s\n", l->mLine, hit, l->mFileName);
++			}
++		}
++		if (f) fclose(f);
++	}
++
+ 	if (profile)
+ 		emu->DumpProfile();
+ 

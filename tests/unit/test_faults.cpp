@@ -4,6 +4,7 @@
 #include "dbftest.h"
 #include "makedbf.h"
 #include "verify.h"
+static void silent(word, word) {}
 Table t;
 static char work[1200];
 static byte drive;                // 0 plain files, 2 Commodore disk
@@ -50,7 +51,7 @@ static void setup(void) {
 }
 static Error run(void) {
     word lost;
-    if (job == J_STRUCT) return t.restructure(nf, from, 5, newrec, &lost, nullptr);
+    if (job == J_STRUCT) return t.restructure(nf, from, 5, newrec, &lost, silent);
     return t.save(job == J_OTHER ? 9 : 0, job == J_PACK);
 }
 static bool is(const unsigned* w, unsigned n, const char* name, char dev = 8) {

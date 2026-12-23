@@ -47,7 +47,7 @@ __noinline static void integers() {
     SECTION("numbers");
     CHECK(num(0, "12", "   12")); CHECK(num(0, " 12 ", "   12")); CHECK(num(0, "+12", "   12"));
     CHECK(num(0, "-12", "  -12")); CHECK(num(0, "", "     ")); CHECK(num(0, "99999", "99999"));
-    CHECK(num(0, "-9999", "-9999")); CHECK(num(0, "0", "    0")); CHECK(num(0, "12.", "   12"));
+    CHECK(num(0, "-9999", "-9999")); CHECK(num(0, "0", "    0")); CHECK(num(0, "12.", "   12")); CHECK(num(1, "12.", "   12.00")); CHECK(num(1, "99999.", "99999.00")); CHECK(num(1, "-5.", "   -5.00")); CHECK(num(1, "100000.", nullptr));
     CHECK(num(0, "12.0", "   12")); CHECK(num(0, "12.000000", "   12"));
     CHECK(num(0, "100000", nullptr)); CHECK(num(0, "-10000", nullptr)); CHECK(num(0, "1.5", nullptr));
     CHECK(num(0, "abc", nullptr)); CHECK(num(0, "1 2", nullptr)); CHECK(num(0, "1a", nullptr)); CHECK(num(0, "-", nullptr));

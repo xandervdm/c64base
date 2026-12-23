@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """memory.py - after ./build.sh: bytes left in the resident part and in each
 overlay. Run it from the project folder."""
+# (Oscar64 writes two lists after a build: the .lbl with every name and its address, and the .map with
+# the memory each function takes. Both are plain text.)
 import re
 
 # The memory map comes from the #pragma lines in app.h, so it can't get out of step

@@ -7,6 +7,8 @@
 #include <string.h>
 #include <c64/kernalio.h>
 
+// The stamp must be the first thing in the overlay's file: load_overlay() compares it.
+// "__export": keep it, although nothing in the program seems to use it.
 #pragma code(ostamp5)
 #pragma data(ostamp5)
 __export const char ovl5_stamp[] = BUILD_STAMP;
@@ -17,6 +19,7 @@ __export const char ovl5_stamp[] = BUILD_STAMP;
 #include <soft80/soft80_font.h>
 #include "logo.h"
 
+// the settings file, as it was read
 static char line[32] = "";
 static const byte LFN_CFG = 5;
 
@@ -30,6 +33,7 @@ static void read_config() {
     krnio_close(LFN_CFG);
     if (n < 3) return;
     line[n] = 0;
+    // cr: the end of the first line (13 is the C64's end of line)
     // second line: the date order (DMY, MDY or YMD)
     char* cr = strchr(line, 13);
     if (cr) {
@@ -38,6 +42,7 @@ static void read_config() {
         Dbf::date_order = cfg_order;
         *cr = 0;
     }
+    // "8:CUSTOMER.DBF": drive, colon, name
     char* colon = strchr(line, ':');
     if (!colon) return;
     *colon = 0;
@@ -57,6 +62,7 @@ static void centre(byte row, const char* s, byte fg) {
     C::print_at((80 - (byte)strlen(s)) >> 1, row, s);
 }
 
+// where the logo is, and the colour of each of its rows
 static const byte LOGO_ROW = 4, LOGO_COL = 10;
 static const byte stripes[6] = { LIGHT_RED, ORANGE, YELLOW, LIGHT_GREEN, CYAN, LIGHT_BLUE };
 
@@ -67,11 +73,13 @@ static void title() {
     for (byte r = 0; r < 6; r++) {
         byte row = LOGO_ROW + r;
         C::set_attr(0, row, 80, stripes[r], COL_BG);
+        // g: which of the 7 letters; x: dot in the letter, from the left (bit 7 first)
         byte col = LOGO_COL;
         for (byte g = 0; g < 7; g++) {
             // two lines of dots make a row of characters
             byte upper = logo[g][r * 2], lower = logo[g][r * 2 + 1];
             for (byte x = 0; x < 7; x++) {
+                // dots: 0 none, 1 upper half, 2 lower half, 3 both
                 byte dots = (upper & 0x80 ? 1 : 0) | (lower & 0x80 ? 2 : 0);
                 if (dots) C::put_at(col + x, row, dots == 1 ? 0xDF : dots == 2 ? 0xDC : 0xDB);
                 upper <<= 1;

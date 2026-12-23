@@ -1,5 +1,6 @@
 // run.py: -dFD_ARENA=4000 -dPOOL_BYTES_OVERRIDE=2000
 // The F8 menu and choosing the index field.
+#define MAIN_END 0xd800                      // (no search results here)
 #include "filestest.h"
 
 __noinline static void menu(void) {

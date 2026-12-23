@@ -84,7 +84,12 @@ __noinline static void cursor(void) {
 }
 // Keys, as the KERNAL gives them
 static const char* petscii;
-char kernal_getin_test(void) { return *petscii ? *petscii++ : 0; }
+static char key_out;
+__noinline static void getin(void) { key_out = *petscii ? *petscii++ : 0; }
+__asm getin_at { jsr getin
+    lda key_out
+    rts }                                             // the KERNAL's GETIN gives the key in A
+static void install(unsigned at, void* fn) { *(char*)at = 0x4C; *(void**)(at + 1) = fn; }     // JMP fn
 __noinline static void keys(void) {
     SECTION("keys"); static const byte k[][2] = {{0x41, 'a'}, {0x5A, 'z'}, {0xC1, 'A'}, {0xDA, 'Z'}, {0x61, 'A'}, {0x7A, 'Z'}, {' ', ' '}, {'0', '0'}, {'@', '@'}, {'"', '"'}, {0x0D, KEY_ENTER}, {0x8D, KEY_SHIFT_ENTER}, {3, KEY_STOP}, {0x14, KEY_BACKSPACE}, {0x94, KEY_INSERT},
         {0x11, KEY_DOWN}, {0x91, KEY_UP}, {0x1D, KEY_RIGHT}, {0x9D, KEY_LEFT}, {0x13, KEY_HOME}, {0x93, KEY_CLR}, {0x85, KEY_F1}, {0x89, KEY_F2}, {0x86, KEY_F3}, {0x8A, KEY_F4}, {0x87, KEY_F5}, {0x8B, KEY_F6}, {0x88, KEY_F7}, {0x8C, KEY_F8}, {'[', '['}, {']', ']'}, {0x5F, '_'}, {0x5E, '^'}, {0xA0, ' '}, {0xDB, '{'}, {0xDD, '}'}, {0xDC, '|'}, {0xDE, '~'}, {0xA9, '\\'}, {0x5C, 0x9C}, {0x90, KEY_NONE}, {1, KEY_NONE}, {0xFF, KEY_NONE}};
@@ -96,4 +101,8 @@ __noinline static void keys(void) {
     ED("", "\x41\x42\xC3\x0D", 10, KEY_ENTER, "abC"); ED("abc", "\x14\x13\x58\x0D", 10, KEY_ENTER, "xab"); ED("abc", "\x93\x03", 10, KEY_STOP, ""); ED("abc", "\x9D\x9D\x94\x59\x1D\x5A\x11", 10, KEY_DOWN, "ay zbc"); ED("abc", "\x41\x41\x41\x94\x91", 4, KEY_UP, "abca"); ED("abcdef", "\x0D", 4, KEY_ENTER, "abcd"); ED("", "\x14\x9D\x1D\x14\x8C", 4, KEY_F8, ""); ED("abc", "\x13\x14\x9D\x8D", 9, KEY_SHIFT_ENTER, "abc");
     ED("0123456789", "\x9D\x13\x1D\x1D\x1D\x1D\x1D\x1D\x14\x0D", 12, KEY_ENTER, "012346789"); m_clear(0x10); for (byte i = 0; i < 5; i++) m_put(3 + i, 3, "01234"[i]); SAME();
 }
-int main() { C::init(1, 6, 0); drawing(); boxes(); cursor(); keys(); C::shutdown(); return finish(HANGS); }
+int main() {
+    install(0xffe4, getin_at);
+    C::load_font(nullptr); C::load_font(soft80_font);        // (does nothing if the font is in the program)
+    C::init(1, 6, 0); C::init(1, 6, 0); drawing(); boxes(); cursor(); keys(); C::shutdown(); return finish(HANGS);
+}

@@ -5,7 +5,8 @@ text mode, reading standard `.DBF` files that open unchanged on a PC, Mac,
 LibreOffice, Excel, Python (`dbfread`) and so on. Written in C++ for Oscar64.
 
 **To use it**, read the [manual](MANUAL.md). **To change it**, begin with
-[how it works](docs/ARCHITECTURE.md). This file has all the details. Version 0.9: tested in VICE, not yet on real hardware.
+[how it works](docs/ARCHITECTURE.md). **To learn from it** for your own C64 programs, see the
+[techniques you can borrow](docs/ARCHITECTURE.md#techniques-you-can-borrow). This file has all the details. Version 0.9: tested in VICE, not yet on real hardware.
 
 ```
 build.sh                 command line build (VS64 builds the same on save)
@@ -51,7 +52,7 @@ build/c64base.d81        the same with data/big.dbf; both are in the release
 ```
 ./build.sh          # build/c64base.prg, .d64 and .d81
 ./build.sh run      # ... and start VICE
-./build.sh test     # test everything (about 8 minutes)
+./build.sh test     # test everything (about 10 minutes)
 ./build.sh release  # ... and pack build/c64base-VERSION.zip
 ./build.sh font     # after editing glyphs in tools/mkfont.py
 ./build.sh sample   # recreate the sample tables in data/

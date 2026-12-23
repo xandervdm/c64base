@@ -72,10 +72,13 @@ two addresses in `tools/checkcalls.py`.
 
 - `return !ptr;` can compile to a test of a stale register: use bool flags
   (see `failed` in `ovl_cmd.cpp`).
+- `utoa(x, ...); if (x & 512)` can test a register that `utoa()` has overwritten: use
+  `(byte)(x >> 8) & 2`.
 - Each source file is compiled with its own `#define`s only. That is why
   `src/soft80_build.cpp` exists: its options must match `app.h`.
 - Use `nullptr`, not 0, for pointers; `link` can't be a variable name.
-- A function pointer can't be tested directly.
+- A function pointer can't be compared with null, not even through a union (the code is silently
+  left out): make such parameters required.
 - `!f(...)` where f returns a pointer, inside a bigger expression or an argument, has the
   same problem: `if (f(...)) return true;` in a small function.
 - A function that returns numbers and moves a `const char*&` along can stop the compiler
@@ -127,7 +130,8 @@ another. After an edit, only the cells that changed are shown again.
 ## Automatic tests
 
 `./build.sh test` runs everything (`tests/README.md`). Run it before every release, and the
-unit tests (`python3 tests/run.py`, 1-2 minutes) after every change. New code gets tests; a bug gets
+unit tests (`python3 tests/run.py`, 2 minutes) after every change. They run every line of the program:
+keep it so (`tests/coverage.py`, see `tests/README.md`). New code gets tests; a bug gets
 a test that fails first. If `run.py` stops because the source doesn't look as it expects,
 adapt the replacement there. The screen drawing of the designer and of the main program is
 partial for speed: `test_randomform` and `test_randomkeys` find what it forgets.

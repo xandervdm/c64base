@@ -1,7 +1,7 @@
 // indextest.h - for test_index and test_bigindex: what the order should be, and the tests
 // that are the same for indexes in memory and in a file (PAGED)
 #ifndef TEST_SPLIT
-#define TEST_SPLIT 0x9a00
+#define TEST_SPLIT 0x9b80
 #endif
 #include "dbftest.h"
 #include "makedbf.h"

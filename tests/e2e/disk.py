@@ -13,10 +13,12 @@ class Image:
         if self.big:
             o = (t - 1) * 40 + s
         else:
+            # a 1541 has more sectors on the outer, longer tracks
             spt = lambda t: 21 if t < 18 else 19 if t < 25 else 18 if t < 31 else 17
             o = sum(spt(i) for i in range(1, t)) + s
         return self.d[o * 256:o * 256 + 256]
 
+    # Goes through the directory, 8 entries of 32 bytes in each block
     def files(self):
         out, seen = {}, set()
         t, s = (40, 3) if self.big else (18, 1)
@@ -33,6 +35,7 @@ class Image:
             t, s = b[0], b[1]
         return out
 
+    # Follow a file's blocks: the first two bytes lead to the next one
     def chain(self, t, s):
         x, n = b'', 0
         while t:
@@ -44,6 +47,7 @@ class Image:
         return x
 
 
+# The same for a folder on the PC
 class Folder:
     def __init__(self, path):
         self.path = path
@@ -79,6 +83,7 @@ class Table:
             self.deleted.append(r[:1] == b'*')
 
 
+# A .DBF from Python lists, to test with
 def make_table(fields, rows, date=(90, 1, 2)):
     size = 1 + sum(f[2] for f in fields)
     d = struct.pack('<B3BIHH20x', 3, *date, len(rows), 33 + 32 * len(fields), size)
@@ -90,6 +95,7 @@ def make_table(fields, rows, date=(90, 1, 2)):
     return d + b'\x1a'
 
 
+# Run VICE's c1541, which makes disk images and copies files onto them
 def c1541(tool, image, *args):
     r = subprocess.run([tool, *(['-attach', image] if os.path.exists(image) else []), *args], capture_output=True, text=True)
     if r.returncode:

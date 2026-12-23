@@ -1,5 +1,6 @@
 // run.py: -dFD_ARENA=3400 -dPOOL_BYTES_OVERRIDE=2100
 // Saving with the main program: all of it, in place, to another drive, a full disk.
+#define MAIN_END 0xd800                      // (no search results here)
 #include "filestest.h"
 
 __noinline static void saving(void) {

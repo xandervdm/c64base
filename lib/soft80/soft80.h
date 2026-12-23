@@ -21,11 +21,33 @@
 // Add  #pragma region(main, 0x0a00, 0xcc00, , , {code, data, bss, heap, stack})
 // to the program that uses this library.
 
+// A SMALL PROGRAM WITH IT:
+//
+//     #include <soft80/soft80.h>
+//     #pragma region(main, 0x0a00, 0xcc00, , , {code, data, bss, heap, stack})
+//     using namespace Soft80;
+//     char name[21];                       // room for 20 characters and the 0
+//     int main(void) {
+//         Console::init(WHITE, BLUE, BLUE);
+//         Console::draw_box(10, 5, 60, 7, true);
+//         Console::print_at(14, 7, "Eighty columns on a C64. Your name?");
+//         Console::set_attr(14, 9, 20, BLACK, LIGHT_GREY);
+//         Console::input(14, 9, 20, name, 20);
+//         Console::print_at(36, 9, "Hello, ");
+//         Console::print_at(43, 9, name);
+//         Console::get_key();
+//         Console::shutdown();
+//         return 0;
+//     }
 #ifndef SOFT80_H
 #define SOFT80_H
 
 #include <c64/types.h>
 
+// The two addresses can be changed by defining them before including this file. They must stay
+// in the same 16 KB bank of the VIC ($C000-$FFFF), the screen on a multiple of $400. The bitmap
+// can only be at the start or the middle of a bank, and the start ($C000) would overlap the
+// usual screen address, so in practice it stays at $E000.
 #ifndef SOFT80_SCREEN
 #define SOFT80_SCREEN 0xCC00
 #endif
@@ -39,11 +61,14 @@
 // load_font() in section soft80_icode, for such an overlay.
 // See SOFT80_CUSTOM_BUILD below.
 
+// A C++ namespace costs nothing: it only keeps names like COLS or RED apart from other people's.
+// A program can write "using namespace Soft80;" to leave out the prefix.
 namespace Soft80 {
 
 static const byte COLS = 80;
 static const byte ROWS = 25;
 
+// (TL = top left, BR = bottom right, and so on; H and V are the horizontal and vertical line.)
 // Parts of a box, for box_char()
 enum { BOX_TL, BOX_TR, BOX_BL, BOX_BR, BOX_H, BOX_V };
 
@@ -73,9 +98,13 @@ enum Key {
     KEY_F1 = 0x90, KEY_F2, KEY_F3, KEY_F4, KEY_F5, KEY_F6, KEY_F7, KEY_F8
 };
 
+// All functions are 'static': there is one screen, so there is no object to make and no 'this'
+// pointer to pass around, which a 6502 would have to do for every call. Write
+// Console::print_at(...). Columns are 0-79 and rows 0-24, from the top left.
 class Console {
 public:
     // Switch the VIC to the 80 column bitmap and clear it.
+    // ---- Start and end ----
     static void init(byte fg = LIGHT_BLUE, byte bg = BLUE, byte border = BLUE);
     // Return to the normal C64 text screen.
     static void shutdown();
@@ -84,6 +113,7 @@ public:
     static void load_font(const char* src);
 
     // Clear the whole screen to the given colours (also becomes current colour).
+    // ---- Whole screen and colours ----
     static void clear(byte fg, byte bg);
     // Colour used by clear_rect/scroll_up/putc for new cells.
     static void set_color(byte fg, byte bg);
@@ -118,6 +148,8 @@ public:
     static void scroll_up(byte top_row = 0, byte bottom_row = 24);
 
     // ---- Keyboard ----
+    // The KERNAL's interrupt, 60 times a second, puts typed keys into a small buffer at $0277 and
+    // counts them in $C6. These functions take them out; nothing here reads the keyboard itself.
     static byte poll_key();          // KEY_NONE if no key waiting
     static bool key_waiting() { return *(volatile byte*)0xC6 != 0; }   // a key was typed ahead
     static byte get_key();           // waits for a key

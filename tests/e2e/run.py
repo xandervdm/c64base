@@ -13,8 +13,10 @@ sys.path.insert(0, 'tests/e2e')
 from vice import Vice, find
 from disk import Image, Folder, Table, make_table, c1541
 
+# The files the program is made of; settings for drives without the slow bus emulation
 PARTS = ['c64base', 'cbfile', 'cbsearch', 'cbstruct', 'cbcmd', 'cbfont', 'cbform']
 FAST = ['+drive8truedrive', '-trapdevice8']
+# The table for most tests: made of a pattern, so a test knows what must be in it
 FIELDS = [('NAME', 'C', 12, 0), ('CITY', 'C', 10, 0), ('AMT', 'N', 8, 2), ('DAY', 'D', 8, 0), ('OK', 'L', 1, 0)]
 CITIES = ['Auckland', 'Taupo', 'Napier', 'Nelson', 'Timaru']
 
@@ -62,6 +64,8 @@ class Run:
             raise RuntimeError('the program did not start\n' + self.v.text())
         self.type('')
 
+    # Wait for a text on the screen, or on the message line. Never "sleep 5 and look": that is
+    # slow when all is well, and fails when the computer is busy.
     def shows(self, text, limit=60):
         assert self.v.wait(lambda: any(text in r for r in self.screen()), limit), 'not on the screen: %r\n%s' % (text, self.v.text())
 

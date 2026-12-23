@@ -1,6 +1,5 @@
 // ovl_file.cpp - overlay CBFILE: opening tables, index, saving, packing, menu.
 // Runs in the overlay slot; see the rules in app.h.
-
 //
 // In here: sharing out the memory (setup_memory), opening a table with its index and
 // form (open_table), saving (do_save), the settings file (save_config), reading .FMT
@@ -17,6 +16,7 @@
 #include <c64/kernalio.h>
 
 #pragma data(ostamp1)
+// (the first thing in the file, see load_overlay() in main.cpp)
 __export const char ovl1_stamp[] = BUILD_STAMP;
 
 #pragma code(ocode1)
@@ -48,6 +48,8 @@ static bool paged_for(word records) {
 // How many entries of the pool the index gets.
 static word index_entries_for(word records) {
     if (!paged_for(records)) return records + INDEX_SPARE;
+    // k: notes for the index. Each changed record needs a change slot (its bytes and 2 more) and a
+    // note (one entry), so the pool is divided by both together.
     word k = (word)((POOL_BYTES - DBF_INDEX_WINDOW * sizeof(Dbf::IndexEntry)) /
                     (table.hdr.record_bytes + 2 + sizeof(Dbf::IndexEntry)));
     if (k > 6 * DBF_INDEX_WINDOW) k = 6 * DBF_INDEX_WINDOW;
@@ -56,6 +58,7 @@ static word index_entries_for(word records) {
 
 // Give what the index leaves to the table.
 static void attach_rest() {
+    // idx_bytes: what the index has
     unsigned idx_bytes = index.max_entries() * sizeof(Dbf::IndexEntry);
     table.attach_work_buffer(pool + idx_bytes, POOL_BYTES - idx_bytes);
 }
@@ -101,6 +104,7 @@ static void make_index_name() {
     }
     idx_name[i] = 0;
     // same case as the table's name (matters on SD cards and host folders)
+    // (PETSCII has capitals at $C1-$DA: names on an SD card can be in either case)
     byte last = (byte)dbf_name[strlen(dbf_name) - 1];
     strcat(idx_name, last >= 0xC1 && last <= 0xDA ? ".64\xD8" : ".64X");
 }
@@ -116,6 +120,7 @@ void build_index(byte f, bool quiet) {
         return;
     }
     if (!quiet) message2("Building index on ", table.field(f).name, COL_DIM);
+    // be, and later e, ie: how it went ("build error", "index error")
     Dbf::Error be = index.build_file(table, f, idx_name);
     // (it works even if it couldn't be written)
     have_index = be == Dbf::OK || index.count() == table.record_count();
@@ -187,6 +192,7 @@ static void scratch_index() {
 
 // Save all changes (optionally packing) to 'dev'. Returns true on success.
 bool do_save(byte dev, bool pack) {
+    // rec: where the user is, to go back there; fld: the field of the index
     word rec = total() ? rec_at(pos) : 0;
     byte fld = have_index ? index.field() : pick_index_field();
     bool same_drive = (dev == dbf_device);
@@ -223,12 +229,15 @@ bool do_save(byte dev, bool pack) {
     // The memory is only split again (which reads the whole table) when the
     // room for more records is getting used up.
     word recs = table.record_count();
+    // resize: the table has grown so much that the pool must be shared out in another way
     bool resize = paged_for(recs) != index.paged() ||
                   (!index.paged() && (index.max_entries() < recs + INDEX_SPARE / 4 ||
                                       (table.cached() && table.changes_left() < DBF_CACHE_SPARE)));
     if (!in_place) clear_search();
     bool was_ordered = use_index;
 
+    // Three ways to get a good index file again: merge the changes into the old one, write the
+    // one in memory, or build it anew. The first two are much quicker.
     if (have_index && !resize && (merge || (in_place && !index.paged()))) {
         if (merge) message("Saved - updating the index...", COL_DIM);
         if (index.save(table, idx_name) != Dbf::OK) build_index(fld, true);
@@ -263,6 +272,7 @@ static byte ask_save_drive(const char* what) {
     if (x & 1) x++;
     C::set_attr(x, ROW_MSG, 4, COL_FIELD_FG, COL_EDIT_BG);
     C::print_at(x + 6, ROW_MSG, "RETURN = save, RUN/STOP = cancel");
+    // d: the drive number as text
     char d[4];
     utoa(dbf_device, d, 10);
     if (C::input(x, ROW_MSG, 4, d, 2) != KEY_ENTER) {
@@ -452,9 +462,11 @@ void load_form() {
         krnio_close(LFN_FILE);
         return;
     }
+    // slots: fields found so far; nboxes: boxes and lines
     bool eof = false;
     byte slots = 0, nboxes = 0;
     while (!eof) {
+        // n: characters of it so far
         // one line (CR, LF or CR LF)
         byte n = 0;
         for (;;) {
@@ -479,6 +491,7 @@ void load_form() {
         fp_++;
         byte row, col;
         bool kept = false;                         // is all of the line understood?
+        // One turn for each command: SAY and GET can follow each other after one "@ row,col"
         if (f_coord(row, col)) for (;;) {
             bool in_screen = row >= ROW_TOP && row <= ROW_BOTTOM && col < 80;
             f_word(w);
@@ -489,6 +502,7 @@ void load_form() {
             kept = false;
             if (!strcmp(w, "SAY")) {
                 f_skip();
+                // q: the quote that must end the text
                 char q = fl[fp_];
                 if (q == '[') q = ']';
                 else if (q != '"' && q != '\'') break;     // an expression
@@ -499,6 +513,7 @@ void load_form() {
                 if (!in_screen) break;
                 if (len > 80 - col) len = 80 - col;
                 if (len) {
+                    // h: the start of a record in the draw list, see app.h
                     byte h[4] = { FD_SAY, row, col, len };
                     if (!f_room(4 + len)) break;
                     ioram_put(f_draw, h, 4);
@@ -562,12 +577,14 @@ struct DirEntry {
 
 // (in CBCMD's buffers at $0400: the dot prompt starts afresh after picking)
 static DirEntry* const dir_list = (DirEntry*)CMD_BUFFERS;
+// (53 files)
 static const byte MAX_DIR = 1024 / sizeof(DirEntry);
 
 // Does the name end in .DBF, in capitals or not?
 static bool is_dbf_name(const char* s) {
     byte n = (byte)strlen(s);
     if (n < 5) return false;
+    // x: the last four characters
     const char* x = s + n - 4;
     // ".DBF" in upper case, or shifted (lower case on screen)
     return x[0] == '.' && (x[1] & 0x7F) == 'D' && (x[2] & 0x7F) == 'B' && (x[3] & 0x7F) == 'F';
@@ -588,7 +605,9 @@ static int read_dir(byte dev, char* disk_name, word& blocks_free, bool& more) {
     if (!krnio_open(LFN_FILE, dev, 0)) return -1;
     if (!krnio_chkin(LFN_FILE)) { krnio_close(LFN_FILE); return -1; }
 
+    // count: .DBF files found; header: the first line, with the disk's name, is still to come
     int count = 0;
+    // ($90 is the KERNAL's status byte: bit 6 = end of the file, bit 7 = no such drive)
     krnio_chrin(); krnio_chrin();                       // load address
     if (*(volatile byte*)0x90 & 0x83) {                  // no device / timeout
         krnio_clrchn();
@@ -609,6 +628,7 @@ static int read_dir(byte dev, char* disk_name, word& blocks_free, bool& more) {
             if (n < sizeof(line) - 1) line[n++] = c;
         }
         line[n] = 0;
+        // q1, q2: the quotes around the name
         char* q1 = strchr(line, '"');
         char* q2 = q1 ? strchr(q1 + 1, '"') : nullptr;
         if (!q1 || !q2) {                                // "BLOCKS FREE."
@@ -641,6 +661,7 @@ static const byte PICK_N   = 17;            // list rows on screen
 // One row of the list: file number top + i, or nothing.
 static void pick_row(byte i, int count, byte top, byte sel) {
     byte row = PICK_ROW + i;
+    // idx: number of the file; it can be past the end of the list
     word idx = top + i;
     C::set_attr(4, row, 72, idx == sel && idx < (word)count ? COL_SEL_FG : COL_FG,
                 idx == sel && idx < (word)count ? COL_SEL_BG : COL_BG);
@@ -667,6 +688,7 @@ static bool type_name(char* name, byte& dev) {
     char in[20];
     name_to_ascii(in, name);
     if (C::input(12, ROW_MSG, 20, in, 19) != KEY_ENTER || !in[0]) return false;
+    // in: what was typed; nm: the name in it, after "9:" if that is there
     char* nm = in;
     char* colon = strchr(in, ':');
     if (colon && colon - in <= 2 && colon != in) {
@@ -683,6 +705,7 @@ static bool type_name(char* name, byte& dev) {
 
 // Open 'name' on 'dev'; on failure go back to the previous table (if any).
 bool open_named(const char* name, byte dev) {
+    // old, old_dev, had: the table that is open now, to go back to
     char old[17];
     byte old_dev = dbf_device;
     bool had = table.is_open();
@@ -694,6 +717,7 @@ bool open_named(const char* name, byte dev) {
         save_config();
         return true;
     }
+    // (opening the old table again shows messages of its own, so the reason is kept)
     char err[80];
     byte fg = last_msg_fg;
     strcpy(err, last_msg);
@@ -727,6 +751,7 @@ static bool cmd_pick() {
         cat("...");
         message(buf, COL_DIM);
 
+        // disk: its name; free: blocks free; more: not all files fitted in the list
         char disk[17];
         word free;
         bool more;
@@ -758,6 +783,7 @@ static bool cmd_pick() {
         else                 message("", COL_DIM);
 
         // ---- choose
+        // top: the file in the first row; sel: the highlighted one
         byte top = 0, sel = 0;
         for (byte i = 0; i < PICK_N; i++) pick_row(i, shown, top, sel);
         bool reread = false;
@@ -869,6 +895,7 @@ static void cmd_pack() {
 
 // F8: show the choices and wait for a letter.
 void cmd_menu() {
+    // (message() leaves room for the page number in list view, and this text needs all of it)
     // the whole line, also in list view (where "Page x of y" uses its end)
     bool list = browse_mode;
     browse_mode = false;

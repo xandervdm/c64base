@@ -19,7 +19,6 @@
 // shows (label over box, field over both, as the form view has it) and only
 // the cells that changed are printed. So nothing flickers, and moving one
 // thing can't damage another.
-
 //
 // THE DESIGN has three parts: 'canvas', the text on the form, one character per cell;
 // 'flds', the fields; and 'boxes'. A label isn't stored as such: it is any run of text
@@ -31,6 +30,9 @@
 //
 // design_form() at the end is the main loop: a key, a change to the design, and show()
 // for the cells that it touches.
+// READING GUIDE. compose() is the idea behind it all: never ask "what did I damage by moving
+// this?", but work out afresh what a cell should show, and print only the cells that can have
+// changed. write_fmt() shows how to replace a file without ever risking the old one.
 #include "app.h"
 #include <string.h>
 #include <stdlib.h>
@@ -50,12 +52,14 @@ __export const char ovl6_stamp[] = BUILD_STAMP;
 static const byte TOP = ROW_TOP;                    // canvas rows 1-22
 static const byte ROWS = ROW_BOTTOM - ROW_TOP + 1;
 static const byte MAX_BOXES = FORM_MAX_BOXES;
+// r1, c1: top left corner; r2, c2: bottom right; dbl: 1 = double line
 struct Box { byte r1, c1, r2, c2, dbl; };
 
 static char* const canvas = (char*)FORM_BUFFERS;                       // ROWS x 80
 static FormSlot* const flds = (FormSlot*)(FORM_BUFFERS + ROWS * 80);   // FORM_MAX_SLOTS
 static Box* const boxes = (Box*)(FORM_BUFFERS + ROWS * 80 + FORM_MAX_SLOTS * sizeof(FormSlot));
 
+// (All of these have a value, so that they are in the overlay's file and not in resident memory.)
 static byte nf = 0, nb = 0;            // fields, boxes
 static byte cx = 0, cy = 0;            // cursor (cy: screen row)
 static bool changed = false;
@@ -64,6 +68,7 @@ static char line[96] = "";             // a message or file line (locals would b
 static char comp[82] = "";             // a screen row being composed
 static char lab[81] = "";              // the label being moved ("" = none) ...
 static byte lab_row = 0, lab_col = 0;  // ... and where it is now
+// name of the .FMT file
 static char fname[17] = "";
 
 // The canvas cell for a place on the screen.
@@ -122,10 +127,13 @@ static void from_layout() {
 
 // The labels: runs of text on a row, split at two or more spaces
 static byte run_row, run_col, run_len;
+// where to go on looking
 static byte run_x = 0;
 
 // Start looking for labels in a row; runs_next() then finds them one by one and leaves
 // them in run_col and run_len.
+// (Such a pair of functions is called an iterator: the caller can write "while (runs_next())"
+// and needn't know how labels are found.)
 static void runs_start(byte row) {
     run_row = row;
     run_x = 0;
@@ -148,6 +156,7 @@ static bool runs_next() {
 
 // Room the texts and boxes take in the draw list
 static word layout_bytes() {
+    // (6 bytes for a box, 4 and its characters for a text, 1 for the end)
     word n = nb * 6 + 1;
     for (byte row = TOP; row < TOP + ROWS; row++) {
         runs_start(row);
@@ -159,6 +168,7 @@ static word layout_bytes() {
 // Into the RAM under the I/O chips, as load_form() would have made it
 static void to_layout() {
     for (byte k = 0; k < nf; k++) ioram_put((FormSlot*)FORM_SLOTS + k, &flds[k], sizeof(FormSlot));
+    // p: where the next piece goes; h: the bytes in front of a text
     byte* p = (byte*)FORM_DRAW;
     for (byte i = 0; i < nb; i++) {
         byte h = FD_BOX;
@@ -182,6 +192,7 @@ static void to_layout() {
 
 // ---- Writing the .FMT ----------------------------------------------------------
 
+// logical file number and secondary address of the .FMT
 static const byte LFN_FMT = 6;
 
 // These build up a line of the file (or of a message) in 'line'.
@@ -248,6 +259,7 @@ static bool write_fmt() {
             put_at(row, run_col);
             // a quote that doesn't appear in the text
             const char* r = cell(row, run_col);
+            // dq, sq: there is a double or a single quote in it. dBASE allows " ' and [ ].
             bool dq = false, sq = false;
             for (byte i = 0; i < run_len; i++) {
                 if (r[i] == '"') dq = true;
@@ -281,6 +293,7 @@ static bool write_fmt() {
         dos("S0:", TEMP);
         return false;
     }
+    // The new file is complete: only now does the old one go
     dos("S0:", fname);
     strcpy(line, "R0:");
     put(fname);
@@ -294,6 +307,7 @@ static bool write_fmt() {
 // Which field, or which box, is at this place? 0xFF if none. The last one wins, because
 // it is drawn on top.
 static byte field_at(byte row, byte col) {
+    // (from nf - 1 down to 0)
     for (byte k = nf; k-- > 0;)
         if (flds[k].row == row && col >= flds[k].col && col < flds[k].col + flds[k].width) return k;
     return 0xFF;
@@ -336,6 +350,8 @@ static void compose(byte row, byte a, byte b) {
     for (byte i = 0; i < nb; i++) {
         const Box& x = boxes[i];
         if (row < x.r1 || row > x.r2 || a > x.c2 || b < x.c1) continue;
+        // across: this row is the top or bottom of the box (and not just a piece of a vertical
+        // line)
         bool across = x.r1 != x.r2 && x.c1 == x.c2 ? false : row == x.r1 || row == x.r2;
         for (byte c = a > x.c1 ? a : x.c1; c <= b && c <= x.c2; c++) {
             bool left = c == x.c1, right = c == x.c2;
@@ -346,6 +362,7 @@ static void compose(byte row, byte a, byte b) {
             }
             if (lab[0] && row == lab_row && c >= lab_col && c < lab_col + (byte)strlen(lab)) continue;
             if (r[c] != ' ' || (c && c < 79 && r[c - 1] != ' ' && r[c + 1] != ' ')) continue;
+            // part: which piece of the frame belongs in this cell
             byte part = !across ? BOX_V : x.r1 == x.r2 || (!left && !right) ? BOX_H :
                         row == x.r1 ? (left ? BOX_TL : BOX_TR) : (left ? BOX_BL : BOX_BR);
             comp[c] = C::box_char(part, x.dbl);
@@ -369,6 +386,7 @@ static void show(byte row, byte a, byte b) {
     if (b > 79) b = 79;
     compose(row, a, b);
     // (blanks at the end are printed as such, which is faster)
+    // e: after the last character that isn't blank
     byte e = b + 1;
     while (e > a && comp[e - 1] == ' ') e--;
     comp[e] = 0;
@@ -416,6 +434,7 @@ static void show_change(const Box& o, const Box& n) {
         show_outline(n);
         return;
     }
+    // First the old outline without what the new one has, then the other way round
     for (byte pass = 0; pass < 2; pass++) {
         const Box& x = pass ? n : o;
         const Box& y = pass ? o : n;
@@ -509,6 +528,7 @@ static void say(const char* text) {
 // is the place in the field where the cursor took hold of it.
 static void carry(byte k) {
     FormSlot& s = flds[k];
+    // old: as it was, for RUN/STOP; was: where it is on the screen now
     FormSlot old = s;
     byte grip = cx - old.col;
     help("MOVE FIELD: cursor keys move  + / - width  RETURN-put down  STOP-put back");
@@ -551,6 +571,7 @@ static void carry(byte k) {
 // RETURN on a label: the same for its text. Meanwhile the text is taken off the canvas
 // and kept in 'lab'; compose() shows it where it is now.
 static void carry_label() {
+    // where it came from (run_... will be used by others meanwhile)
     byte r0 = run_row, c0 = run_col, len = run_len;
     byte grip = cx - c0;
     char* from = cell(r0, c0);
@@ -597,6 +618,7 @@ static bool on_form(byte f) {
 // F1: choose a field (first those that are not on the form yet) and place it.
 static void add_field() {
     if (nf == FORM_MAX_SLOTS) { say("A form holds at most 32 fields"); return; }
+    // f: the field offered; n: how many the table has
     byte f = 0, n = table.field_count();
     while (f < n && on_form(f)) f++;
     if (f == n) f = 0;
@@ -626,6 +648,7 @@ static void add_field() {
 // it was kept (RETURN); RUN/STOP puts the old box back.
 static bool shape_box(byte i, bool move, byte r0, byte c0) {
     Box& b = boxes[i];
+    // first, x0, y0: box and cursor before, for RUN/STOP
     Box first = b;
     byte x0 = cx, y0 = cy;
     help(move ? "MOVE BOX: cursor keys move  F3-single/double  RETURN-put down  STOP-put back"
@@ -642,6 +665,7 @@ static bool shape_box(byte i, bool move, byte r0, byte c0) {
             byte ox = cx, oy = cy;
             move_cursor(key);
             if (move) {
+                // dr, dc: how far the cursor went
                 int dr = (int)cy - oy, dc = (int)cx - ox;
                 if (b.r1 + dr < TOP || b.r2 + dr >= TOP + ROWS || b.c1 + dc < 0 || b.c2 + dc > 79) {
                     cx = ox;                       // the whole box stays on the form
@@ -655,6 +679,7 @@ static bool shape_box(byte i, bool move, byte r0, byte c0) {
                 b.c1 = c0 < cx ? c0 : cx;  b.c2 = c0 < cx ? cx : c0;
             }
         } else if (key == KEY_F3) {
+            // (0 becomes 1, and 1 becomes 0)
             b.dbl ^= 1;
         } else if (key == KEY_ENTER) {
             help(HELP_MAIN);

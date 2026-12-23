@@ -17,7 +17,6 @@
 //   F1 find  F2 add  F3 FORM/BROWSE  F4 delete/recall  F5 index order
 //   F6 save  F7 search  F8 menu (open, pack, ...)
 //   RUN/STOP leave search results (show all records), or quit
-
 //
 // HOW IT RUNS. main() sets up the memory, loads the font and opens a table. Then it
 // waits for a key, does what the key asks for, and calls refresh() to bring the screen
@@ -27,6 +26,10 @@
 // This file must stay small. It shares $0880-$68FF with parts of the libraries, all
 // variables and the stack, and that is nearly full (tools/memory.py shows how much is
 // left). New features belong in an overlay.
+// READING GUIDE. Begin at the end, with main(): it is the whole program in one loop. Then
+// load_overlay() (programs bigger than memory), browse_update() (a list that feels quick on a slow
+// drive) and edit_record() (a form). Everything the user sees goes through soft80, everything
+// about tables through the dbf library.
 #include "app.h"
 #include <c64/memmap.h>
 #include <c64/kernalio.h>
@@ -45,6 +48,8 @@
 
 // ---- State ---------------------------------------------------------------
 
+// "bss" is the name for variables without a value at the start. They aren't in the .prg file: it
+// would only get longer by a lot of zeros to load.
 // In the region at $AC00, not in the program file.
 #pragma bss(buffers)
 char spec[SPEC_FIELDS][SPEC_LEN + 1];
@@ -53,8 +58,10 @@ char pool[POOL_BYTES];
 
 // The variables that app.h describes. Those without a value are 0 at the start.
 Dbf::Table table;
+// (room for 0 entries: setup_memory() shares out the pool when a table is opened)
 Dbf::Index index((Dbf::IndexEntry*)pool, 0);
 
+// What each is for is in app.h, where they are declared for all files.
 char dbf_name[17] = "CUSTOMER.DBF";
 char idx_name[17];
 byte dbf_device = DEVICE;
@@ -81,8 +88,10 @@ byte cfg_dev;
 // on the screen now.
 static word browse_top;
 static word drawn_sel;
+// the field for the index when there is none yet
 byte first_field;
 
+// the row with the names of the fields
 static const byte BROWSE_HDR = 2;
 static const byte BROWSE_ROW = 4;   // first data row
 static const byte BROWSE_N   = 18;  // data rows on screen
@@ -97,6 +106,7 @@ static byte num_cols;
 
 // ---- Search results in the RAM under the I/O chips ($D000-$D7FF) ----------
 
+// (a pointer that never changes: the compiler puts the address straight into the code)
 static word* const results = (word*)0xD000;   // MAX_RESULTS entries
 
 // The I/O chips cover $D000-$DFFF. To reach the RAM below them they are switched off
@@ -111,6 +121,7 @@ word result_get(word i) {
 
 // Copy n bytes from the RAM under the I/O chips.
 void ioram_get(void* dst, const void* src, byte n) {
+    // m: what was switched on before
     char m = mmap_set(MMAP_RAM);
     memcpy(dst, src, n);
     mmap_set(m);
@@ -148,8 +159,6 @@ static const char* const ovl_names[] = {
 static const char* const ovl_titles[] = {
     "", "file functions", "search", "table design", "command prompt", "font", "form designer"
 };
-static const char* overlay_name(byte id)  { return ovl_names[id]; }
-static const char* overlay_title(byte id) { return ovl_titles[id]; }
 
 static const byte LFN_OVERLAY = 5;
 
@@ -162,10 +171,12 @@ static const byte LFN_OVERLAY = 5;
 // don't fit the other, and running it would crash.
 //
 // Returns 0 = not found, 1 = loaded, 2 = found but from another build.
+// An overlay is an ordinary program file. We don't use the KERNAL's LOAD, because it shows nothing
+// while it works, and because it would put the file wherever its first two bytes say.
 static byte load_overlay(byte id, byte dev) {
     char name[16];
     for (byte attempt = 0; attempt < 2; attempt++) {
-        strcpy(name, overlay_name(id));
+        strcpy(name, ovl_names[id]);
         if (attempt) strcat(name, ".PRG");
         krnio_setnam(name);
         if (!krnio_open(LFN_OVERLAY, dev, 0)) continue;
@@ -175,11 +186,14 @@ static byte load_overlay(byte id, byte dev) {
         bool ok = Dbf::serial_read(LFN_OVERLAY, (char*)&addr, 2) == 2 && addr == OVL_START;
         if (ok) {
             char* dst = (char*)OVL_START;
+            // got: bytes loaded so far; k: how many to ask for; n: how many came. The last part of
+            // the file is shorter than what was asked for, and that ends the loop.
             word got = 0, n, k;
             // "Loading search from drive 9...  0.0 KB": text once, then the number
             strcpy(last_msg, "Loading ");
-            strcat(last_msg, overlay_title(id));
+            strcat(last_msg, ovl_titles[id]);
             strcat(last_msg, " from drive ");
+            // (last_msg is used to make the text, so it doesn't need memory of its own)
             utoa(dev, last_msg + strlen(last_msg), 10);
             strcat(last_msg, "...");
             C::print_field(1, ROW_MSG, last_msg, 78);
@@ -191,7 +205,8 @@ static byte load_overlay(byte id, byte dev) {
                 n = Dbf::serial_read(LFN_OVERLAY, dst + got, k);
                 got += n;
                 utoa(got / 1024, num, 10);
-                strcat(num, got & 512 ? ".5 KB" : ".0 KB");
+                // (not "got & 512": Oscar64 keeps that in a register that utoa() uses)
+                strcat(num, (byte)(got >> 8) & 2 ? ".5 KB" : ".0 KB");
                 C::print_at(num_x, ROW_MSG, num);
             } while (n == k && got < OVL_END - OVL_START);
             krnio_close(LFN_OVERLAY);
@@ -245,8 +260,10 @@ bool use_overlay(byte id) {
     byte wrong_dev = 0;
     // the drive that worked last time (or the program's drive) first, then 8-11
     for (byte i = 0; i < 5; i++) {
+        // i = 0: the drive it should be; i = 1-4: drives 8 to 11
         byte dev = i == 0 ? ovl_device : 7 + i;
         if (i > 0 && dev == ovl_device) continue;
+        // r: see load_overlay()
         byte r = load_overlay(id, dev);
         if (r == 1) {
             ovl_device = dev;
@@ -255,7 +272,7 @@ bool use_overlay(byte id) {
         }
         if (r == 2 && !wrong_dev) wrong_dev = dev;
     }
-    strcpy(buf, overlay_name(id));
+    strcpy(buf, ovl_names[id]);
     if (wrong_dev) {
         strcat(buf, " on drive ");
         utoa(wrong_dev, buf + strlen(buf), 10);
@@ -280,6 +297,7 @@ word to_word(const char* s) {
 // The index name with FMT instead of 64X (made in make_index_name()).
 void form_name(char* out) {
     strcpy(out, idx_name);
+    // e: the last three letters of the name
     char* e = out + strlen(out) - 3;
     bool shifted = (byte)e[2] >= 0xC1;     // same case as the index name
     e[0] = shifted ? '\xC6' : 'F';
@@ -312,6 +330,7 @@ word pos_of(word rec) {
 }
 
 static void page_indicator();
+// where "Page x of y" starts
 static const byte PAGE_X = 62;
 
 // Show a text on the message line, and remember it.
@@ -322,6 +341,7 @@ void message(const char* text, byte fg) {
     C::set_attr(0, ROW_MSG, 80, fg, COL_BG);
     C::put_at(0, ROW_MSG, ' ');
     // (in list view the right end shows the page)
+    // fewer columns are free for the text then
     bool list = browse_mode && table.is_open();
     C::print_field(1, ROW_MSG, last_msg, list ? PAGE_X - 1 : 79);
     if (list) page_indicator();
@@ -374,6 +394,7 @@ void title_bar() {
     memset(buf, ' ', 80);
     buf[80] = 0;
     buf[13] = buf[29] = buf[47] = buf[64] = buf[71] = 0xB3;
+    // t: a scratch place for the pieces, in the part of buf that the line doesn't use
     char* t = buf + 100;
 
     bar_text(0, "C64 BASE " APP_VERSION, 12);
@@ -386,6 +407,7 @@ void title_bar() {
     if (table.modified()) strcat(t, "*");
     bar_text(15, t, 14);
 
+    // "Rec 35/40": number of this record, of all; "Found 2/9": number of the match, of all matches
     word n = total(), of = table.record_count();
     strcpy(t, "Rec ");
     if (filtered) { strcpy(t, "Found "); of = result_count; }
@@ -425,6 +447,7 @@ byte form_width(byte f) {
     byte w = fd.length;
     if (fd.type == 'D') w = 10;
     if (w > 59) w = 59;
+    // (& 0xFE clears the lowest bit: the next lower even number)
     return (w + 2) & 0xFE;            // room for the cursor, even -> no colour clash
 }
 
@@ -436,13 +459,13 @@ static byte edit_length(byte f) {
     return fd.length;
 }
 
-// Where field slot k of the form is: a custom form's, or the automatic layout
-// (one field per row, labels on the left)
+// How many fields the form shows: those of a custom form, or of the automatic layout.
 static byte form_count() {
     return form_n ? form_n : form_rows();
 }
 
-// Where field number k of the form is, on either kind of form.
+// Where slot k of the form is, on either kind of form. (A "slot" is a place for a field; the
+// automatic layout has one field per row, with the labels on the left.)
 static void form_slot(byte k, FormSlot& s) {
     if (form_n) {
         ioram_get(&s, (const FormSlot*)FORM_SLOTS + k, sizeof(FormSlot));
@@ -457,6 +480,8 @@ static void form_slot(byte k, FormSlot& s) {
 // A custom form: its texts, boxes and lines
 static void form_draw() {
     const byte* p = (const byte*)FORM_DRAW;
+    // e: the next record of the draw list. All kinds are first read as 5 bytes, then the first one
+    // says what it is and so how long.
     byte e[5];
     for (;;) {
         ioram_get(e, p, 5);
@@ -496,6 +521,7 @@ void form_frame() {
         if (form_n) continue;
 
         const Dbf::FieldDesc& fd = table.field(k);
+        // (right aligned against the colon in column 14)
         byte len = (byte)strlen(fd.name);
         C::print_at(14 - len, s.row, fd.name);
         C::put_at(14, s.row, ':');
@@ -552,11 +578,13 @@ static void form_values() {
 // Give each field a column as wide as its contents or its name, until the line is full.
 static void browse_layout() {
     num_cols = 0;
+    // x: where the next column starts; column 0 is for the '*' of deleted records
     byte x = 1;
     for (byte f = 0; f < table.field_count() && num_cols < MAX_COLS; f++) {
         const Dbf::FieldDesc& fd = table.field(f);
         byte w = fd.length;
         if (fd.type == 'D') w = 10;
+        // nl: length of the name, which also needs room
         byte nl = (byte)strlen(fd.name);
         if (w < nl) w = nl;
         if (w > 24) w = 24;
@@ -584,6 +612,7 @@ static void browse_frame() {
     for (byte c = 0; c < num_cols; c++) {
         C::print_at(col_x[c], BROWSE_HDR, table.field(col_field[c]).name);
         if (c) {
+            // sx: the line between two columns ($B3 is a vertical line, $C5 a crossing)
             byte sx = col_x[c] - 1;
             C::put_at(sx, BROWSE_HDR, 0xB3);
             C::put_at(sx, BROWSE_HDR + 1, 0xC5);
@@ -611,12 +640,11 @@ static void browse_select(word p, bool on) {
     else    C::set_attr(0, row, 80, COL_FG, COL_BG);
 }
 
-// "Page x of y" at the right end of the status row (list view only)
-
-// "Page x of y" at the right end of the message line.
+// "Page x of y" at the right end of the message line (list view only).
 static void page_indicator() {
     if (!browse_mode || !table.is_open()) return;
     word t = total();
+    // (adding BROWSE_N - 1 rounds up: 19 records are 2 pages)
     word pages = t ? (t + BROWSE_N - 1) / BROWSE_N : 1;
     char s[20];
     strcpy(s, "Page ");
@@ -641,6 +669,7 @@ static void browse_update() {
         // is clear what goes on; and read the records in the order they have in the file:
         // that takes one sweep, where jumping around could mean one for each record.
         bool slow = !table.cached();
+        // recs: the record for each row, 0xFFFF when it is done; n: how many rows are used
         word recs[BROWSE_N];
         byte n = 0;
         for (byte i = 0; i < BROWSE_N; i++) {
@@ -654,6 +683,7 @@ static void browse_update() {
         for (byte done = 0; done < n; done++) {
             // Another key is waiting: this page may not be wanted any more
             if (slow && C::key_waiting()) { drawn_top = 0xFFFF; break; }
+            // low: the row to do next. For a slow drive the one with the lowest record number
             byte low = done;
             if (slow) {
                 low = 0;
@@ -681,6 +711,7 @@ void redraw_all() {
 // Show the state after a key was handled.
 static void refresh() {
     // the help line differs while search results are shown
+    // ("static" inside a function: it keeps its value from one call to the next)
     static byte help_state;                 // 0 = not drawn yet, else filtered + 1
     if (help_state != (byte)filtered + 1) {
         help_state = (byte)filtered + 1;
@@ -704,6 +735,7 @@ static void edit_marker(byte row, bool on) {
 // The next slot (or the one before) that can be edited: not a memo field.
 // Wraps round; back at n if there is no other.
 static byte next_slot(byte n, bool up) {
+    // nf: number of slots; k: the one being tried
     byte nf = form_count(), k = n;
     do {
         if (up) k = k ? k - 1 : nf - 1;
@@ -750,6 +782,7 @@ static bool edit_record() {
 
         if (!retry) table.format_field(f, buf);
         retry = false;
+        // k: the key that ended the typing; it says what to do next
         byte k = C::input(s.col, row, w, buf, edit_length(f));
 
         C::set_attr(s.col, row, w, COL_FIELD_FG, COL_FIELD_BG);
@@ -765,6 +798,7 @@ static bool edit_record() {
         Dbf::Error e = table.set_field_text(f, buf);
         if (e != Dbf::OK) {
             const Dbf::FieldDesc& fd = table.field(f);
+            // hint: how to do it right
             const char* hint = fd.type == 'D' ? " - use " :
                                fd.type == 'L' ? " - use Y or N" :
                                (fd.type == 'N' || fd.type == 'F') ? " - number too long or not a number" :
@@ -800,6 +834,7 @@ static bool edit_record() {
         message(no_room, COL_ERR);
         return false;
     }
+    // rec: its number (a new record has only just got one)
     word rec = table.current_record();
     if (have_index && index.update(table, rec) != Dbf::OK) {
         have_index = use_index = false;
@@ -826,6 +861,7 @@ static bool edit_record() {
 static void cmd_delete() {
     if (!total()) return;
     if (!load_current()) return;
+    // del: the new state
     bool del = !table.is_deleted();
     table.set_deleted(del);
     if (table.write_record() == Dbf::ERR_FULL) {
@@ -847,6 +883,8 @@ static void quit() {
     C::shutdown();
     // Reset the machine through a stub in low RAM: our code may sit above
     // $A000, where BASIC ROM reappears once it is banked back in.
+    // In assembler: LDA #$37, STA $01 (all ROMs on), JMP ($FFFC) (what the C64 does when it is
+    // switched on). $0334 is in the tape buffer, which nobody uses here.
     static const char stub[] = { 0xA9, 0x37, 0x85, 0x01, 0x6C, 0xFC, 0xFF };
     memcpy((void*)0x0334, stub, sizeof(stub));
     __asm { jmp $0334 }
@@ -867,10 +905,17 @@ static void kernal_text(const char* s) {
 
 // Set up, open a table, then the loop: wait for a key, do it, show the result.
 int main() {
+    // WHAT HAPPENS AT THE START
+    //   1. memory: BASIC off, interrupts safe
+    //   2. overlay CBFONT: font, start screen, settings
+    //   3. overlay CBFILE: open the last table
+    //   4. show it, and into the loop
     // BASIC ROM off: the RAM at $A000-$BFFF holds part of the pool
     mmap_set(MMAP_NO_BASIC);
 
     // overlays are first looked for on the drive the program was loaded from
+    // ($BA: the KERNAL's note of the last drive used. "volatile" tells the compiler that such a
+    // place can change by itself, so it must really read it each time.)
     byte last = *(volatile byte*)0xBA;
     ovl_device = (last >= 8 && last < 31) ? last : 8;
 
@@ -880,7 +925,7 @@ int main() {
     kernal_text("\x93\x05\x11" " C64 BASE " APP_VERSION "\r\r LOADING...\r");
     mmap_trampoline();
     if (!use_overlay(OVL_FONT)) {
-        kernal_text("\r CBFONT IS MISSING - COPY ALL FILES\r");
+        kernal_text("\r CBFONT IS MISSING - COPY ALL FILES\r");    // no unit test: it never ends
         for (;;) ;
     }
     start_screen();
@@ -888,6 +933,7 @@ int main() {
     for (byte f = 0; f < SPEC_FIELDS; f++) spec[f][0] = 0;
 
     bool ok = use_overlay(OVL_FILE) && startup_open();
+    // ($A1 and $A2 are the middle and low byte of the KERNAL's clock, which counts 60 a second)
     // (start_screen() set the clock to 0: on a fast drive keep it for 2 seconds)
     while (*(volatile byte*)0xA1 == 0 && *(volatile byte*)0xA2 < 120 && C::poll_key() == KEY_NONE) ;
     form_frame();
@@ -901,8 +947,10 @@ int main() {
             if (browse_mode && drawn_top == 0xFFFF && total()) refresh();
             continue;
         }
+        // open: there is a table; t: how many records are shown
         bool open = table.is_open();
         word t = total();
+        // In the list, left and right turn pages; on the form they do the same as up and down.
         bool down  = browse_mode ? (k == KEY_DOWN) : (k == KEY_DOWN || k == KEY_RIGHT);
         bool up    = browse_mode ? (k == KEY_UP)   : (k == KEY_UP || k == KEY_LEFT);
 
@@ -962,6 +1010,8 @@ int main() {
             if (open && use_overlay(OVL_SEARCH)) cmd_search();
         } else if (k == KEY_F8) {
             if (use_overlay(OVL_FILE)) cmd_menu();
+            // CBFILE is in memory now, and can't load another overlay over itself. So the menu only
+            // leaves a note of what was chosen, and here in the resident part we act on it.
             byte c = pend_cmd;
             if (c != PEND_INDEX) pend_cmd = PEND_NONE;
             if (c == PEND_EXPORT) {               // X: in the search overlay

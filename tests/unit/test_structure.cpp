@@ -35,6 +35,7 @@ __noinline static void new_table(void) {
     SECTION("the name taken, then given up"); { byte b = saves; TYPE("{F8}a{RET}{RET}x{RET}{RET}{RET}{RET}{F6}{STOP}"); EQ(saves, b + 1); CHECK(table.is_open()); CHECK(fld(0, "X", 'C', 10, 0)); }
     SECTION("cancel"); setup(); TYPE("{F8}{STOP}{F8}{RET}{F8}b{RET}{STOP}{F8}b{RET}{F6}{STOP}{F8}b{RET}{RET}x{STOP}{STOP}"); EQ(saves, 0); CHECK(on_screen("Name39"));
     TYPE("{F8}b{RET}{RET}x{RET}{RET}{RET}{RET}{STOP}n{STOP}y"); EQ(saves, 0); EQ(fd_count(), 1); EQ(table.field_count(), 5);
+    fs_keys = "b{RET}{RET}x{RET}{STOP}{F6}"; design_new(); CHECK(!strcmp(last_msg, "Add at least one field") || !on_screen(" X ")); EQ(fd_count(), 1); redraw_all();
     SECTION("another drive"); TYPE("{F8}9:b{RET}{RET}x{RET}{RET}{RET}{RET}{F6}"); EQ(dbf_device, 9); CHECK(fld(0, "X", 'C', 10, 0)); EQ(fd_count(), 2); CHECK(fd_find(dbf_name, 9) != nullptr);
     SECTION("disk full, protected"); setup(); fd_protected = true; TYPE("{F8}b{RET}{RET}x{RET}{RET}{RET}{RET}{F6}{RET}"); fd_protected = false; EQ(table.field_count(), 5); EQ(table.record_count(), 4); STR(dbf_name, "A.DBF"); EQ(fd_count(), 1);
 }
@@ -55,6 +56,7 @@ __noinline static void modify(void) {
     EQ(saves, 1); EQ(table.field_count(), 5); EQ(table.record_count(), 4);
     CHECK(fld(0, "WHO", 'C', 10, 0)); CHECK(fld(1, "MEMO", 'M', 10, 0)); CHECK(fld(2, "EXTRA", 'N', 5, 1)); CHECK(fld(3, "AMT", 'N', 9, 1)); CHECK(fld(4, "OK", 'L', 1, 0));
     STR(val(1, 0), "Name38"); STR(val(1, 2), ""); STR(val(1, 3), "1.5"); STR(val(1, 4), "Y"); EQ(fd_count(), 1);
+    { char m[80]; m[0] = 0; fs_keys = "{RET}{CLR}who{RET}{RET}{RET}{DOWN}{F1}tmp{RET}{RET}{RET}{F6}y"; design_modify(); strcpy(m, last_msg); STR(m, "Copying records... 4 of 4"); setup(); TYPE("{F8}{RET}{CLR}who{RET}{RET}{RET}{DOWN}{DOWN}{RET}{RET}{RET}9{RET}1{RET}{F1}extra{RET}n{RET}5{RET}1{RET}{DOWN}{DOWN}{F4}{F6}y"); }
     SECTION("what the list shows"); fs_keys = "{RET}{CLR}nm{RET}n{RET}{RET}{RET}{DOWN}{DOWN}{F1}q{RET}{RET}{RET}"; fs_waits = 0; design_modify(); CHECK(on_screen("was WHO")); CHECK(on_screen("was C 10")); CHECK(on_screen("new")); CHECK(on_screen("NM           Numeric"));
     SECTION("values that don't fit"); setup(); TYPE("{F8}{RET}{RET}{RET}5{RET}{F6}y{RET}"); EQ(table.record_count(), 4); STR(val(0, 0), "Name3"); CHECK(fld(0, "NAME", 'C', 5, 0));
     SECTION("to another type and back"); setup(); TYPE("{F8}{DOWN}{DOWN}{RET}{RET}c{RET}9{RET}{DOWN}{RET}{RET}c{RET}{RET}{F6}y"); EQ(table.record_count(), 4); CHECK(fld(2, "AMT", 'C', 9, 0)); STR(val(1, 2), "1.50"); TYPE("{F8}{DOWN}{DOWN}{RET}{RET}n{RET}7{RET}2{RET}{DOWN}{RET}{RET}d{RET}{F6}y"); CHECK(fld(2, "AMT", 'N', 7, 2)); CHECK(fld(3, "DAY", 'D', 8, 0)); STR(val(1, 2), "1.50"); { static char d[12]; table.read_record(1); table.format_field(3, d); STR(d, "01/02/1990"); }

@@ -5,10 +5,12 @@ KERNAL's keyboard buffer; the screen is read back from the bitmap with the progr
 """
 import glob, os, re, shutil, socket, struct, subprocess, tempfile, time
 
+# Keys that aren't characters, as we write them in the tests, and their PETSCII codes
 TOKENS = {'RET': 0x0d, 'SRET': 0x8d, 'DOWN': 0x11, 'UP': 0x91, 'LEFT': 0x9d, 'RIGHT': 0x1d, 'HOME': 0x13, 'CLR': 0x93, 'DEL': 0x14,
           'STOP': 0x03, 'F1': 0x85, 'F2': 0x89, 'F3': 0x86, 'F4': 0x8a, 'F5': 0x87, 'F6': 0x8b, 'F7': 0x88, 'F8': 0x8c}
 
 
+# The path of a program: $X64SC or $C1541, the newest VICE on a Mac, or the PATH
 def find(tool):
     env = os.environ.get(tool.upper())
     for p in [env, *sorted(glob.glob('/Applications/vice-*/bin/' + tool), reverse=True), shutil.which(tool)]:
@@ -16,6 +18,7 @@ def find(tool):
             return p
 
 
+# 'Smith{RET}' -> the bytes the KERNAL has in its keyboard buffer when somebody types that
 def petscii(text):
     out = bytearray()
     for t in re.findall(r'\{\w+\}|.', text, re.S):
@@ -30,6 +33,7 @@ def petscii(text):
     return bytes(out)
 
 
+# Each character's 8 dot rows -> the character. With that a bitmap can be read like text.
 def read_font():
     s = open('lib/soft80/soft80_font.h').read()
     f = [int(x, 16) for x in re.findall(r'0x[0-9A-Fa-f]{2}', s[s.index('soft80_font['):])]
@@ -40,8 +44,11 @@ def read_font():
     return glyphs
 
 
+# One running VICE. Its monitor talks over a network socket: we send a command with a number, and the
+# answer has the same number. The C64 stands still while it answers, until go().
 class Vice:
     def __init__(self, args):
+        # let the system find a free port, so several tests can run at the same time
         with socket.socket() as s:
             s.bind(('127.0.0.1', 0))
             self.port = s.getsockname()[1]
@@ -66,6 +73,7 @@ class Vice:
         else:
             raise RuntimeError('no connection with VICE')
         self.s.settimeout(20)
+        # the names of the memory banks: 'ram' is what lies under the ROMs and the I/O chips
         b = self.cmd(0x82)
         n, at = struct.unpack('<H', b[:2])[0], 2
         self.banks = {}
@@ -75,6 +83,7 @@ class Vice:
             at += size + 1
         self.go()
 
+    # Exactly n bytes from VICE
     def recv(self, n):
         d = b''
         while len(d) < n:
@@ -84,6 +93,7 @@ class Vice:
             d += x
         return d
 
+    # Send command c and wait for its answer; other messages that come in between are skipped
     def cmd(self, c, body=b''):
         self.req += 1
         self.s.sendall(struct.pack('<BBIIB', 2, 2, len(body), self.req, c) + body)
@@ -95,9 +105,11 @@ class Vice:
                     raise RuntimeError('VICE monitor error %d' % err)
                 return data
 
+    # Let the C64 run on
     def go(self):
         self.cmd(0xaa)
 
+    # Read and write the C64's memory
     def peek(self, at, n=1, bank='cpu'):
         d = self.cmd(1, struct.pack('<BHHBH', 0, at, at + n - 1, 0, self.banks[bank]))[2:]
         self.go()
@@ -107,6 +119,7 @@ class Vice:
         self.cmd(2, struct.pack('<BHHBH', 0, at, at + len(data) - 1, 0, self.banks['cpu']) + data)
         self.go()
 
+    # Look again and again until what() is true. False if that takes more than 'limit' seconds.
     def wait(self, what, limit=90):
         t = time.time()
         while time.time() - t < limit:
@@ -125,7 +138,9 @@ class Vice:
             if not self.wait(lambda: self.peek(0xC6)[0] == 0, limit):
                 raise RuntimeError('the program does not read the keyboard after %r\n%s' % (text, self.text()))
 
+    # The 25 lines on the 80 column screen, read back from the bitmap
     def screen(self):
+        # (two characters to a cell of 8 bytes: see lib/soft80/soft80.cpp)
         d = self.peek(0xE000, 8000, 'ram')
         rows = []
         for r in range(25):

@@ -11,21 +11,24 @@ of a minute for each change.
 import concurrent.futures, os, random, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# Which tests belong to which file (all of them each time would take hours)
 TESTS = {
-    'lib/dbf/dbf.cpp': 'test_dates test_fields test_merge test_index test_bigindex test_struct test_table test_faults',
+    'lib/dbf/dbf.cpp': 'test_dates test_fields test_merge test_index test_bigindex test_struct test_table test_faults test_corners test_odd test_plain',
     'lib/soft80/soft80.cpp': 'test_soft80 test_edit',
-    'src/main.cpp': 'test_edit test_randomkeys test_search test_cmd test_designer test_pack test_menu',
-    'src/ovl_cmd.cpp': 'test_expr test_cmd test_change test_listfile test_prompt',
-    'src/ovl_search.cpp': 'test_search test_searchorder test_export',
-    'src/ovl_struct.cpp': 'test_structure',
+    'src/main.cpp': 'test_edit test_rare test_overlay test_bigapp test_randomkeys test_search test_cmd test_designer test_pack test_menu',
+    'src/ovl_cmd.cpp': 'test_expr test_cmd test_change test_listfile test_longlist test_printer test_prompt',
+    'src/ovl_search.cpp': 'test_search test_searchorder test_searchend test_export',
+    'src/ovl_struct.cpp': 'test_structure test_bigapp',
     'src/ovl_form.cpp': 'test_designer test_randomform',
-    'src/ovl_file.cpp': 'test_open test_picker test_save test_pack test_menu test_formread',
+    'src/ovl_file.cpp': 'test_open test_picker test_save test_pack test_menu test_formread test_bigfile test_growing test_missing test_picklist',
     'src/ovl_font.cpp': 'test_start',
 }
+# The kinds of mistakes: what is replaced by what
 SWAPS = [(' < ', ' <= '), (' > ', ' >= '), (' <= ', ' < '), (' >= ', ' > '), (' == ', ' != '), (' != ', ' == '), (' && ', ' || '),
          (' || ', ' && '), (' + 1', ''), (' - 1', ''), (' + ', ' - '), ('true', 'false'), ('false', 'true'), ('++', '--'), (' = 0;', ' = 1;')]
 
 
+# Every place in the sources where one of them can be made; not in comments and texts
 def places():
     for f in TESTS:
         lines = open(os.path.join(ROOT, f), encoding='utf-8').read().split('\n')
@@ -39,6 +42,7 @@ def places():
                     yield f, i, m.start(), a, b
 
 
+# Make one mistake in a copy, and run the tests until one notices
 def attempt(p):
     f, i, at, a, b = p
     with tempfile.TemporaryDirectory() as d:

@@ -1,9 +1,10 @@
 // fakescreen.cpp - see soft80.h in this folder.
 #include "soft80.h"
 #include <string.h>
+// The screen: 25 lines of text. fs_keys: what is left of the keys the test types.
 char fs_screen[25][81];
 const char* fs_keys = "";
-unsigned fs_waits;
+unsigned fs_waits, fs_stop_at, fs_ahead_at, fs_colours;
 void (*fs_main_hook)(void);                        // called before every key of the main loop
 void (*fs_hook)(void);                             // called before every other key
 namespace Soft80 {
@@ -37,6 +38,7 @@ static const char* const names[] = {"RET", "SRET", "UP", "DOWN", "LEFT", "RIGHT"
                                     "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8"};
 static const byte codes[] = {KEY_ENTER, KEY_SHIFT_ENTER, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_HOME, KEY_CLR,
                              KEY_BACKSPACE, KEY_INSERT, KEY_STOP, KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_F5, KEY_F6, KEY_F7, KEY_F8};
+// Take the next key off fs_keys
 static byte next_key(void) {
     char c = *fs_keys;
     if (!c) return KEY_NONE;
@@ -48,15 +50,20 @@ static byte next_key(void) {
     }
     return '{';
 }
+// The main loop's key: KEY_NONE when the test has typed everything, which ends the loop
 byte Console::main_key() {
     if (fs_main_hook) fs_main_hook();
     return next_key();
 }
+// A key that the program insists on. If the test has typed them all, it gets RUN/STOP and now and
+// then y or n, so that it finds its way out of any question; fs_waits tells the test about it.
 byte Console::get_key() {
     if (fs_hook) fs_hook();
     byte k = next_key();
     if (k == KEY_NONE) { fs_waits++; byte w = fs_waits % 11; return w == 6 ? 'y' : w == 8 ? 'n' : KEY_STOP; }   // out of everything, whatever it asks
     return k;
 }
+byte Console::poll_key() { return fs_stop_at && !--fs_stop_at ? KEY_STOP : KEY_NONE; }
+bool Console::key_waiting() { return fs_ahead_at && !--fs_ahead_at; }
 #include "input.inc"
 }

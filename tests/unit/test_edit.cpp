@@ -5,7 +5,7 @@
 
 __noinline static void moving(void) {
     SECTION("form view");
-    setup(40); STR(shown(0), "Name00"); STR(shown(2), "-39.50"); STR(shown(3), "01/04/1993"); STR(shown(4), "Y"); CHECK(on_screen("Rec 40/40")); CHECK(on_screen("Sort NAME")); CHECK(on_screen("p.dbf"));
+    setup(40); STR(shown(0), "Name00"); STR(shown(2), "-39.50"); STR(shown(3), "01/04/1993"); STR(shown(4), "Y"); CHECK(on_screen("Rec 40/40")); CHECK(on_screen("Sort NAME")); CHECK(on_screen("p.dbf")); CHECK(fs_screen[1][0] == '#' && fs_screen[22][0] == '#' && fs_screen[22][79] == '#' && fs_screen[21][5] == ' ');
     TYPE("{UP}"); EQ(pos, 0); TYPE("{DOWN}{RIGHT}+"); EQ(pos, 3); STR(shown(0), "Name03"); TYPE("{UP}{LEFT}"); EQ(pos, 1); TYPE("-"); EQ(pos, 0);
     TYPE("{CLR}"); EQ(pos, 39); STR(shown(0), "Name39"); TYPE("{DOWN}"); EQ(pos, 39); TYPE("{HOME}"); EQ(pos, 0);
     TYPE("{DOWN}{DOWN}{F5}"); CHECK(!use_index); EQ(pos, 37); STR(shown(0), "Name02"); TYPE("{HOME}"); STR(shown(0), "Name39"); TYPE("{F5}"); EQ(pos, 39); STR(line(23), "Index order");

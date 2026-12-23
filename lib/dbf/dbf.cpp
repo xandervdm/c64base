@@ -33,6 +33,13 @@
 //   Table: saving              save, save_in_place (blk_...), write_file
 //   Table: structure           create, restructure
 //   Index                      find and update (always there); build, merge, save, load
+// READING GUIDE. If you want to learn from this file, a good order is: open() (what a .DBF looks
+// like), take_bytes() (fast reading, in assembler), seek_on() and read_record() (making the best of
+// a drive that can only read forward), set_field_text() and write_record() (changing), and
+// then save_in_place(), which works on the blocks of a disk directly.
+//
+// WORDS USED. "cached": the whole table is in RAM. "slot": a changed record waiting in RAM to be
+// saved. "paged": an index too big for RAM. "lfn": the KERNAL's logical file number.
 #include "dbf.h"
 #include <c64/kernalio.h>
 #include <string.h>
@@ -62,6 +69,7 @@ static char upcase(char c) {
 }
 
 // Is it one of 0-9?
+// (Our own instead of isdigit(), which would bring in a table.)
 static bool is_digit(char c) {
     return c >= '0' && c <= '9';
 }
@@ -88,6 +96,7 @@ static byte put2(char* d, const char* s, byte len) {
 bool parse_date(const char* s, byte n, char* ymd) {
     while (n && *s == ' ') { s++; n--; }
     while (n && s[n - 1] == ' ') n--;
+    // part/len as above; p: the part we are in
     const char* part[3];
     byte len[3] = {0, 0, 0};
     byte p = 0;
@@ -102,6 +111,7 @@ bool parse_date(const char* s, byte n, char* ymd) {
             return false;
         }
     }
+    // year, month, day: where each is in the text, and its number of digits
     const char *yp, *mp, *dp;
     byte yl, ml, dl;
     if (p == 0 && len[0] == 8) {                    // YYYYMMDD
@@ -133,6 +143,8 @@ bool parse_date(const char* s, byte n, char* ymd) {
     byte m = put2(ymd + 4, mp, ml);
     byte d = put2(ymd + 6, dp, dl);
     ymd[8] = 0;
+    // (yy: last two digits of the year, cc: the first two. "& 3" is the remainder by 4 without a
+    // division, which a 6502 can't do itself.)
     // leap year: by 4, but not 1800/1900/2100... (by 100 and not by 400)
     byte yy = (byte)((ymd[2] - '0') * 10 + (ymd[3] - '0'));
     byte cc = (byte)((ymd[0] - '0') * 10 + (ymd[1] - '0'));
@@ -143,6 +155,7 @@ bool parse_date(const char* s, byte n, char* ymd) {
 
 // The stored order is always year, month, day; this only moves the pieces.
 void format_date(const char* ymd, char* o) {
+    // a, b: whichever of day and month comes first and second
     const char* y = ymd;
     const char* m = ymd + 4;
     const char* d = ymd + 6;
@@ -158,6 +171,7 @@ void format_date(const char* ymd, char* o) {
 
 // ---- Table: basics ----------------------------------------------------------
 
+// The list after the ':' gives the members their first values. This runs before main().
 Table::Table()
     : num_fields(0), opened(false), can_position(false), dev(8),
       cur_rec(NO_RECORD), disk_count(0),
@@ -166,6 +180,7 @@ Table::Table()
     clear_changes();
     fname[0] = 0;
     status[0] = 0;
+    // the table's own file is read through channel DBF_LFN_DATA under its own name
     data.name = fname;
     data.ch = DBF_LFN_DATA;
     data.is_open = false;
@@ -182,6 +197,7 @@ bool Table::saved_in_place() const   { return last_in_place; }
 
 // Forget which records of a cached table were changed (after saving or closing).
 void Table::clear_changes() {
+    // (one bit per record)
     memset(changed, 0, sizeof(changed));
     change_overflow = false;
     ahead_max = ahead_n = 0;
@@ -210,6 +226,8 @@ word Table::changes_left() const {
 // 'status' and return its number. Below 20 is no error on most drives; we only accept
 // 0.
 byte Table::read_status_on(byte lfn) {
+    // KERNAL calls behind these: CHKIN (this file is the input now), CHRIN (get a byte), READST
+    // (how did that go), CLRCHN (keyboard and screen again)
     char* buf = status;
     byte i = 0;
     if (krnio_chkin(lfn)) {
@@ -218,6 +236,7 @@ byte Table::read_status_on(byte lfn) {
             krnioerr st = krnio_status();
             if (st & ~KRNIO_EOF) break;           // timeout / device not present
             if (c == 13) break;
+            // (a longer message is read to its end all the same, so that the drive is done with it)
             if (i < sizeof(status) - 1) buf[i++] = c;
             if (st) break;
         }
@@ -257,6 +276,7 @@ byte Table::dos_command(const char* cmd) {
 bool Table::open_on(Reader& r) {
     krnio_setnam(r.name);
     r.pos = 0;
+    // (logical file number, drive, secondary address)
     r.is_open = krnio_open(r.ch, dev, r.ch);
     if (!r.is_open) return false;
     if (drive_status(nullptr, 0) != 0) {          // e.g. 62 FILE NOT FOUND
@@ -274,6 +294,8 @@ void Table::close_on(Reader& r) {
     }
 }
 
+// From here on small code matters more than fast code. "outline" looks for pieces of code that
+// occur more than once and turns them into subroutines.
 #pragma optimize(size, outline)
 #pragma code(dbf_fcode)
 #pragma data(dbf_fdata)
@@ -284,6 +306,7 @@ void Table::read_ahead_on() {
     ahead_n = 0;
     ahead_max = 0;
     if (in_cache || can_position || !work_buf) return;
+    // bytes at the bottom that stay free for change slots
     word first = work_size >> 2;
     ahead_buf = work_buf + first;
     ahead_max = (work_size - first) / hdr.record_bytes;
@@ -304,6 +327,7 @@ Error Table::attach_work_buffer(char* buf, unsigned size) {
     // Load the whole data area if it fits (with room for some new records:
     // else none could ever be added); otherwise the buffer becomes
     // change slots (record number + record data each).
+    // keep: the record to have in rec_buf again at the end
     word keep = cur_rec;
     unsigned long data_bytes = (unsigned long)disk_count * hdr.record_bytes;
     if (data_bytes + DBF_CACHE_SPARE * hdr.record_bytes <= work_size) {
@@ -340,6 +364,7 @@ Error Table::open(const char* filename, byte device) {
     strncpy(fname, filename, sizeof(fname) - 1);
     fname[sizeof(fname) - 1] = 0;
 
+    // (An empty name: only the channel is opened, no command is sent.)
     // Command channel stays open while the table is open
     strcpy(status, "DEVICE NOT PRESENT");
     krnio_setnam("");
@@ -371,10 +396,12 @@ Error Table::open(const char* filename, byte device) {
     }
 
     // Field descriptors follow the header and end with a 0x0D byte
+    // offset: where the next field starts in a record
     word offset = 1;                       // byte 0 of a record is the deletion flag
     num_fields = 0;
     for (;;) {
         if (data.pos + 32 >= hdr.header_bytes) break;
+        // The list can end anywhere, so the first byte of each 32 is looked at alone.
         char first;
         read_bytes(&first, 1);
         if (first == 0x0D) break;
@@ -395,6 +422,8 @@ Error Table::open(const char* filename, byte device) {
         return ERR_FORMAT;
     }
 
+    // Rather than asking the drive which model it is, just try: this also works with drives that
+    // didn't exist when this was written.
     // Can this drive position inside an ordinary file?
     can_position = try_position(data, hdr.header_bytes);
     if (!can_position) {
@@ -572,6 +601,7 @@ bool Table::try_position(Reader& r, unsigned long pos) {
     // "P" + channel (secondary address) + 32 bit little endian byte offset.
     // Understood for ordinary files by SD2IEC; a stock 1541 only accepts it
     // for REL files.
+    // (serial_write() and not a text function, because the offset can contain 0 bytes)
     char cmd[6];
     cmd[0] = 'P';
     cmd[1] = r.ch;
@@ -601,6 +631,7 @@ Error Table::seek_on(Reader& r, unsigned long pos) {
         if (!open_on(r)) return ERR_FILE;
         if (can_position && pos && try_position(r, pos)) return OK;
     }
+    // skip: bytes to throw away; the drive has to send them all the same
     unsigned long skip = pos - r.pos;
     while (skip) {
         word k = skip > 0x8000 ? 0x8000 : (word)skip;
@@ -622,6 +653,7 @@ Error Table::seek_on(Reader& r, unsigned long pos) {
 // is set: such data must never be written back. The drive's own answer can't be relied
 // on for this: some just end the file and report "00, OK".
 void Table::read_on(Reader& r, char* dst, word n) {
+    // got: how many bytes really came
     word got = r.is_open ? serial_read(r.ch, dst, n) : 0;
     if (got < n) {
         memset(dst + got, ' ', n - got);
@@ -659,6 +691,7 @@ char* Table::slot_data(word slot) const {
 // so all of them may have to be looked at.
 int Table::find_slot(word rec_no) const {
     // (stepping through, not slot_data(i): a multiplication per slot is slow)
+    // p: the start of slot i, where its record number is
     const char* p = work_buf;
     for (word i = 0; i < slot_count; i++) {
         if (*(const word*)p == rec_no) return (int)i;
@@ -693,11 +726,18 @@ Error Table::read_record(word rec_no) {
             // Going back on a drive that can't jump means reading from the start of the file.
             // So as many records as fit are read at once: from here on, or, when jumping back
             // or far ahead, most of them before this one (see read_ahead_on()).
+            // One test instead of two: is rec_no outside ahead_first ... ahead_first + ahead_n - 1?
+            // If it is before ahead_first, the subtraction goes below 0, which for a word is a
+            // number near 65535, and so also too big. The other tests with (word) here use the same
+            // trick.
             if ((word)(rec_no - ahead_first) >= ahead_n) {
                 cur_rec = NO_RECORD;
                 word cnt = ahead_max;
                 if (cnt) {
                     word first = rec_no;
+                    // Reading on just after what we have? Then start at this record. Otherwise the
+                    // user jumped: take three quarters before the record and a quarter after it, so
+                    // that paging back from here is quick too.
                     if ((word)(first - ahead_first - ahead_n) >= cnt) {   // (back: wraps round)
                         first -= cnt - (cnt >> 2) - 1;           // (this one included)
                         if (first > rec_no) first = 0;           // (wrapped round)
@@ -723,6 +763,7 @@ int Table::find_field(const char* fieldname) const {
     for (byte i = 0; i < num_fields; i++) {
         const char* a = fields[i].name;
         const char* b = fieldname;
+        // a stops at the end of the field's name or at the first difference
         while (*a && upcase(*a) == upcase(*b)) { a++; b++; }
         if (*a == 0 && *b == 0) return i;
     }
@@ -732,6 +773,7 @@ int Table::find_field(const char* fieldname) const {
 // The field's text without the blanks that only fill up the field.
 void Table::get_field(byte idx, char* out) const {
     if (idx >= num_fields) { out[0] = 0; return; }
+    // src: the field in the record; there is no 0 at its end, only its length says where it stops
     const char* src = rec_buf + field_offset[idx];
     byte len = fields[idx].length;
 
@@ -779,6 +821,8 @@ Error Table::set_field_text(byte idx, const char* text) {
     if (t == 'M') return ERR_READONLY;
 
     if (t == 'N' || t == 'F') {
+        // num: the number being put together, n characters so far; i: place in the typed text;
+        // int_digits and frac: digits before and after the point
         // [-]digits[.digits], stored right aligned with exactly 'decimals' places
         char num[32];
         byte n = 0, i = 0;
@@ -801,9 +845,10 @@ Error Table::set_field_text(byte idx, const char* text) {
         if (f.decimals) full += f.decimals + 1;
         if (full > len || full > sizeof(num)) return ERR_VALUE;
         byte frac = 0;
+        // (the point is always stored, whether it was typed or not: "12", "12." and "12.0")
+        if (f.decimals) num[n++] = '.';
         if (i < tl && text[i] == '.') {
             i++;
-            if (f.decimals) num[n++] = '.';
             while (i < tl && is_digit(text[i])) {
                 if (frac < f.decimals) num[n++] = text[i];
                 else if (text[i] != '0') return ERR_VALUE;   // too many decimals
@@ -812,10 +857,7 @@ Error Table::set_field_text(byte idx, const char* text) {
             }
         }
         if (i != tl || (int_digits == 0 && frac == 0)) return ERR_VALUE;
-        if (f.decimals) {
-            if (frac == 0) num[n++] = '.';
-            for (byte k = frac; k < f.decimals; k++) num[n++] = '0';
-        }
+        for (byte k = frac; k < f.decimals; k++) num[n++] = '0';
         memset(dst, ' ', len - n);
         memcpy(dst + len - n, num, n);
         return OK;
@@ -869,6 +911,7 @@ Error Table::write_record() {
     if (!opened) return ERR_NOT_OPEN;
     word rb = hdr.record_bytes;
     word rec = cur_rec;
+    // adding: a new record; rec: the number it has, or will get
     bool adding = (rec == NEW_RECORD);
     if (!adding && rec >= record_count()) return ERR_RANGE;
     if (adding) {
@@ -883,6 +926,8 @@ Error Table::write_record() {
         if (adding && changes_left() == 0) return ERR_FULL;
         memcpy(work_buf + rec * rb, rec_buf, rb);
         if (rec < disk_count) {               // remember it for an in-place save
+            // One bit per record: rec >> 3 (divided by 8) is the byte, rec & 7 (the remainder) the
+            // bit.
             if (rec < DBF_CHANGE_BITS) changed[rec >> 3] |= (byte)(1 << (rec & 7));
             else change_overflow = true;
         }
@@ -893,6 +938,7 @@ Error Table::write_record() {
             if (slot_count >= slot_max) return ERR_FULL;
             s = (int)slot_count++;
             *(word*)(slot_data((word)s) - 2) = rec;
+            // The slots have grown into the records read ahead: give those up, changes matter more
             if (slot_data(slot_count) > ahead_buf) ahead_max = ahead_n = 0;
         }
         memcpy(slot_data((word)s), rec_buf, rb);
@@ -916,6 +962,8 @@ Error Table::write_file(byte lfn, bool pack) {
     word total = record_count();
 
     // count the records that will be written
+    // keep: how many records the new file will have. It must be known first, because it is in the
+    // header, and a file on these drives can only be written from start to end.
     word keep = total;
     if (pack) {
         keep = 0;
@@ -927,6 +975,8 @@ Error Table::write_file(byte lfn, bool pack) {
 
     // 1. Header: copied byte for byte from the file, with the new record count
     if (seek(0) != OK) return ERR_FILE;
+    // (The header is copied and not made again, so that anything another program keeps in its
+    // unused bytes survives.)
     word left = hdr.header_bytes;
     bool first = true;
     while (left) {
@@ -948,16 +998,21 @@ Error Table::write_file(byte lfn, bool pack) {
     // 2. Records: the RAM copy, or the unchanged ones from the file in order. As many as
     // fit in rec_buf at a time: changing between reading and writing takes a while.
     if (!in_cache && disk_count && seek(hdr.header_bytes) != OK) return ERR_FILE;
+    // per: records that fit in rec_buf at a time; change: the next record that has a change slot
     word per = DBF_MAX_RECORD / rb;
     word change = in_cache ? 0xFFFF : next_change(0xFFFF);
     for (word r = 0; r < total;) {
+        // k: records to do in this round
         word k = total - r;
         if (k > per) k = per;
         if (!in_cache && r < disk_count) {
+            // d: how many of them the file has; the rest were added since
             word d = disk_count - r;
             read_bytes(rec_buf, (d < k ? d : k) * rb);       // also the changed ones
             if (read_failed) return ERR_FILE;
         }
+        // at: the next record that was read; to: where the next record to be written goes. They
+        // only differ after a deleted record was left out (or was added, so not read at all).
         const char* at = rec_buf;
         char* to = rec_buf;
         for (; k; k--) {
@@ -995,6 +1050,19 @@ Error Table::write_file(byte lfn, bool pack) {
 // last used byte) and 254 bytes of the file. (With spaces: VICE's virtual drives don't
 // take commas here, as real drives do.)
 
+// WHY THIS IS WORTH THE TROUBLE: DOS can read a file, write a new one, or add to the end of one,
+// but not change something in the middle. Changing one record of a big table would mean copying all
+// of it: 50 seconds instead of one, in one test, and on a 1541 many minutes.
+//
+// A 1541 or 1581 can also read and write any single block of the disk, whatever it is part of. So
+// we find the file in the directory ourselves, follow its chain of blocks to the right one, change
+// the bytes and write it back. DOS doesn't need to know: the length of the file, its blocks and the
+// directory stay the same. (New records do make it longer; for that DOS's own "append" is used.)
+//
+// This needs care: a mistake here can damage other files. Hence the checks at every step, and the
+// rule that only bytes inside the existing file are ever changed.
+//
+// Our secondary address for the buffer channel; it is also the first number in the commands.
 static const byte BLK_SA = 4;
 
 // Read from the buffer channel. The drive may flag end-of-data at the end of a buffer;
@@ -1011,6 +1079,7 @@ enum { INPLACE_DONE = 0, INPLACE_NO = 1, INPLACE_FAILED = 2 };
 
 // Build and send one of the block commands above. two = true for the ones with a track
 // and a sector (a, b), false for B-P with only a position (a).
+// utoa() turns a number into text; the rest just puts the pieces one after another. True: 00, OK.
 bool Table::blk_command(const char* op, byte a, byte b, bool two) {
     char cmd[20];
     strcpy(cmd, op);
@@ -1034,6 +1103,8 @@ bool Table::blk_command(const char* op, byte a, byte b, bool two) {
 bool Table::blk_load(byte t, byte s) {
     if (!blk_command("U1:", t, s, true)) return false;
     if (!blk_command("B-P:", 0, 0, false)) return false;
+    // the link: track and sector of the next block. In the last block the track is 0, and the
+    // sector is the position of the last byte used.
     char lnk[2];
     if (dbf_blk_read(lnk, 2) != 2) return false;
     blk_t = t;
@@ -1066,6 +1137,8 @@ bool Table::blk_goto(word idx) {
 // may be spread over several blocks, each holding 254 bytes of the file.
 bool Table::blk_patch(unsigned long pos, const char* src, word n) {
     while (n) {
+        // idx: which block of the file; off: the place in its 254 bytes; k: how many go into this
+        // one. The first two bytes of a block are the link, hence off + 2.
         word idx = (word)(pos / 254);
         byte off = (byte)(pos % 254);
         if (!blk_goto(idx)) return false;
@@ -1085,13 +1158,16 @@ bool Table::blk_patch(unsigned long pos, const char* src, word n) {
 // Goes through the changed records in ascending order: the next one after 'after'
 // (0xFFFF = start), or 0xFFFF if there are no more. Added records are not included.
 word Table::next_change(word after) const {
+    // start: the lowest number that will do
     word start = after == 0xFFFF ? 0 : after + 1;
     if (in_cache) {
+        // The bitmap is in order already, so the first bit found is the answer.
         word end = disk_count < DBF_CHANGE_BITS ? disk_count : DBF_CHANGE_BITS;
         for (word r = start; r < end; r++)
             if (changed[r >> 3] & (1 << (r & 7))) return r;
         return 0xFFFF;
     }
+    // The slots are in the order the changes were made, so all are looked at for the lowest one.
     word best = 0xFFFF;
     const char* p = work_buf;
     for (word i = 0; i < slot_count; i++) {
@@ -1139,8 +1215,19 @@ byte Table::save_in_place() {
     } else if (blk_load(18, 0) && nxt_t == 18 && nxt_s == 1 && dbf_blk_read(buf, 1) == 1 && buf[0] == 'A') {
         dt = 18; ds = 1;
     }
+    // start_t, start_s: the file's first block; ftype: 1 SEQ, 2 PRG, 3 USR (DOS wants to be told
+    // when adding to it)
     byte start_t = 0, start_s = 0, ftype = 0;
     byte ent_t = 0, ent_s = 0, ent_off = 0;    // the file's directory entry
+    // dt, ds: the directory block to look at. Each has 8 entries of 32 bytes:
+    //
+    //     +0  link to the next directory block (only in the first entry)
+    //     +2  type: bit 7 set = properly closed, bits 0-2 = SEQ, PRG, USR, REL
+    //     +3  track and sector of the file's first block
+    //     +5  name, 16 characters, filled up with $A0 (shifted space)
+    //     +30 number of blocks, low byte first
+    //
+    // 'guard' stops us on a damaged disk whose directory goes round in circles.
     byte nlen = (byte)strlen(fname);
     for (byte guard = 0; dt && guard < 40 && !start_t; guard++) {
         if (!blk_command("U1:", dt, ds, true) || !blk_command("B-P:", 0, 0, false)) break;
@@ -1166,6 +1253,7 @@ byte Table::save_in_place() {
     }
     if (!start_t) goto done;
 
+    // In ascending order, because the chain of blocks can only be followed forward.
     // 2. Changed records that are already in the file
     result = INPLACE_FAILED;                   // from here on the disk may change
     blk_idx = 0;
@@ -1179,6 +1267,10 @@ byte Table::save_in_place() {
     //    finally the record count, so the file stays valid at every step.
     if (total > disk_count) {
         unsigned long end = hdr.header_bytes + (unsigned long)disk_count * rb;
+        // end: where the records end now; len: how long the file really is. Usually there is one
+        // more byte, the end marker 0x1A; not all programs write it. Anything else is too strange
+        // to touch. (blk_goto() can't reach block 65535, so it stops at the last one, whose link
+        // has track 0.)
         if (!blk_goto(0xFFFF) && nxt_t != 0) goto done;   // walk to the last block
         if (!blk_flush()) goto done;
         unsigned long len = (unsigned long)blk_idx * 254 + nxt_s - 1;
@@ -1195,6 +1287,7 @@ byte Table::save_in_place() {
         }
         krnio_close(DBF_LFN_WRITE);
 
+        // last_t, last_s: the block with the old end, to come back to
         // append everything after the first byte (which replaces the 0x1A)
         char cmd[28];
         strcpy(cmd, "0:");
@@ -1221,6 +1314,7 @@ byte Table::save_in_place() {
             if (!blk_load(last_t, last_s)) goto done;
             if (!blk_patch(end, record_source(disk_count), 1) || !blk_flush()) goto done;
         }
+        // This is the moment the new records come to exist: before it, a reader sees the old table.
         // record count in the header (block 0)
         blk_idx = 0;
         if (!blk_load(start_t, start_s)) goto done;
@@ -1253,10 +1347,9 @@ reopen_fail:
         read_ahead_on();
         dirty = false;
     }
-    if (!open_on(data)) {
-        opened = false;
-        result = INPLACE_FAILED;
-    }
+    // The table stays open and keeps its changes even if its file can't be found any more: perhaps
+    // another disk is in the drive, and the user can put the right one back and save again.
+    if (!open_on(data) && result == INPLACE_NO) return INPLACE_FAILED;
     if (result == INPLACE_FAILED) strcpy(status, err);     // (opening asked for the status)
     return result;
 }
@@ -1264,6 +1357,8 @@ reopen_fail:
 // Delete a file on the drive whose command channel is 'lfn'.
 byte Table::scratch_on(byte lfn, const char* file) {
     char cmd[24];
+    // (S = scratch, the Commodore word for deleting. "0:" is the drive number, from the days of
+    // drives with two disks.)
     strcpy(cmd, "S0:");
     strcat(cmd, file);
     return command_on(lfn, cmd);
@@ -1275,6 +1370,7 @@ byte Table::scratch_on(byte lfn, const char* file) {
 Error Table::save(byte dest_device, bool pack) {
     if (!opened) return ERR_NOT_OPEN;
     last_in_place = false;
+    // Same drive and not packing: only the changes have to be written, if the disk allows it.
     if ((dest_device == 0 || dest_device == dev) && !pack) {
         if (!dirty) return OK;
         byte r = save_in_place();
@@ -1286,6 +1382,7 @@ Error Table::save(byte dest_device, bool pack) {
         if (r == INPLACE_FAILED) return ERR_FILE;
         // INPLACE_NO: not a Commodore disk format - write a new file below
     }
+    // same: replace the table where it is; cmd_lfn: the command channel of the drive written to
     bool same = (dest_device == 0 || dest_device == dev);
     byte target_dev = same ? dev : dest_device;
     byte cmd_lfn = DBF_LFN_CMD;
@@ -1311,6 +1408,7 @@ Error Table::save(byte dest_device, bool pack) {
 
     strcpy(cmd, "0:");
     strcat(cmd, out_name);
+    // "0:NAME,P,W": a program file (PRG), for writing
     strcat(cmd, ",P,W");
     krnio_setnam(cmd);
     Error result = OK;
@@ -1340,6 +1438,7 @@ Error Table::save(byte dest_device, bool pack) {
     }
 
     char name_copy[17];
+    // (open() below begins with close(), which must not lose these)
     strcpy(name_copy, fname);
     char work_status[40];
 
@@ -1364,6 +1463,7 @@ Error Table::save(byte dest_device, bool pack) {
         krnio_close(DBF_LFN_CMD2);
     }
 
+    // The file is new, so everything known about the old one is out of date: start afresh.
     // continue with the saved file (record numbers may have changed by packing)
     char* wb = work_buf;
     unsigned ws = work_size;
@@ -1411,6 +1511,7 @@ unsigned record_length(const FieldDesc* fields, byte n) {
 bool Table::write_header(const FieldDesc* f, byte n, unsigned long count, const byte* date) {
     Header h;
     memset(&h, 0, sizeof(h));
+    // (year counts from 1900, so 126 is 2026)
     h.version = 0x03;
     for (byte i = 0; i < n; i++)
         if (f[i].type == 'M') h.version = 0x83;
@@ -1483,6 +1584,7 @@ static bool is_blank(const char* s, byte n) {
 static bool put_number(char* dst, byte len, byte dec, const char* src, byte n) {
     while (n && *src == ' ') { src++; n--; }
     while (n && src[n - 1] == ' ') n--;
+    // out: the new text, o characters so far; i: place in the old one; d: decimals done
     char out[24];
     byte o = 0, i = 0, digits = 0;
     if (i < n && (src[i] == '-' || src[i] == '+')) { if (src[i] == '-') out[o++] = '-'; i++; }
@@ -1507,6 +1609,7 @@ static bool put_number(char* dst, byte len, byte dec, const char* src, byte n) {
     }
     if (i != n || !digits) return false;
     while (d < dec) { out[o++] = '0'; d++; }
+    // Adding 1 to the last digit, as on paper: a 9 becomes 0 and carries to the digit before it.
     if (round_up) {                              // 19.95 -> 20 with no decimals
         byte first = out[0] == '-' ? 1 : 0;
         int j = o - 1;
@@ -1541,6 +1644,7 @@ static bool convert_value(char* dst, const FieldDesc& nf, const char* src, const
         memcpy(dst, src, nl);
         return true;
     }
+    // s, e: start and end of it; t, n: the same as pointer and length
     // the source as trimmed text
     byte s = 0, e = ol;
     while (src[s] == ' ') s++;
@@ -1569,16 +1673,14 @@ static bool convert_value(char* dst, const FieldDesc& nf, const char* src, const
         return true;
     }
     case 'L': {
+        // (a quick way to a capital letter: clears the one bit that small letters have more)
         char c = t[0] & 0xDF;
         if (c == 'Y' || c == 'T') { *dst = 'T'; return true; }
         if (c == 'N' || c == 'F') { *dst = 'F'; return true; }
         return false;
     }
-    case 'M':
-        if (of.type == 'M') { memcpy(dst, src, nl); return true; }
-        return false;
     }
-    return false;
+    return false;                    // nothing can become a memo (one that stays is done above)
 }
 
 // Like a full save: all records go to a temporary file in the new layout, which then
@@ -1593,28 +1695,28 @@ Error Table::restructure(const FieldDesc* f, const byte* from, byte n, char* buf
 
     word total = record_count();
     *lost = 0;
-    // (Oscar64 can't test a function pointer directly)
-    union { void (*fn)(word, word); unsigned addr; } pr;
-    pr.fn = progress;
-    bool report = pr.addr != 0;
+    // report: is there a progress function to call?
     char cmd[40];
     strcpy(cmd, "S0:" DBF_TEMP_NAME);
     command_on(DBF_LFN_CMD, cmd);
     if (!open_write(DBF_TEMP_NAME, dev)) return ERR_FILE;
     if (read_status_on(DBF_LFN_CMD) != 0) { krnio_close(DBF_LFN_WRITE); return ERR_FILE; }
 
+    // (the new file keeps the old date)
     byte date[3] = { hdr.year, hdr.month, hdr.day };
     write_header(f, n, total, date);
     char err[40];
     bool bad = false;
     for (word r = 0; r < total; r++) {
-        if (report && (r & 15) == 0) progress(r, total);
+        // (every 16 records: showing it takes time too)
+        if ((r & 15) == 0) progress(r, total);
         if (read_record(r) != OK) {                      // the original must stay
             bad = true;
             strcpy(err, status[0] ? status : "PART OF THE FILE IS UNREADABLE");
             break;
         }
         buf[0] = rec_buf[0];                         // deletion flag
+        // d: where the next field goes in the new record
         char* d = buf + 1;
         for (byte i = 0; i < n; i++) {
             if (from[i] == 0xFF) {
@@ -1630,7 +1732,7 @@ Error Table::restructure(const FieldDesc* f, const byte* from, byte n, char* buf
     char eof = 0x1A;
     serial_write(DBF_LFN_WRITE, &eof, 1);
     krnio_close(DBF_LFN_WRITE);
-    if (!bad && report) progress(total, total);
+    if (!bad) progress(total, total);
     if (read_status_on(DBF_LFN_CMD) != 0 && !bad) {  // e.g. 72 DISK FULL
         bad = true;
         strcpy(err, status);
@@ -1769,6 +1871,7 @@ void Index::make_key(const char* src, byte klen, char* key) const {
 void Index::original_key(word rec, char* key) {
     word off;
     byte klen = key_span(*tab, off);
+    // raw: the field's bytes as they are in the file, not yet turned into a key
     char raw[DBF_KEY_LEN];
     tab->seek(tab->hdr.header_bytes + (unsigned long)rec * tab->hdr.record_bytes + off);
     tab->read_bytes(raw, klen);
@@ -1778,6 +1881,7 @@ void Index::original_key(word rec, char* key) {
 // Paged: read the window that holds position p. Windows start at multiples of their
 // size, which must be a power of two.
 void Index::load_window(word p) {
+    // With 64: clears the lowest six bits, so p = 200 gives 192.
     win_first = p & ~(DBF_INDEX_WINDOW - 1);
     word left = n - win_first;
     win_n = left < DBF_INDEX_WINDOW ? left : DBF_INDEX_WINDOW;
@@ -1815,6 +1919,8 @@ word Index::rec_no(word p) {
 // than those of 'key'; n if there is none.
 word Index::lower_bound(const char* key, byte len) {
     char k[DBF_KEY_LEN];
+    // The answer is always in lo ... hi. Each step looks in the middle and drops the half it can't
+    // be in, until lo and hi meet.
     word lo = 0, hi = n;
     // A drive that can't jump to a place in the file would have to read it from the start
     // again for most steps. There, first go forward through the file, looking only at the
@@ -1823,6 +1929,7 @@ word Index::lower_bound(const char* key, byte len) {
     while (lo < hi) {
         word mid = (lo + hi) >> 1;
         if (forward) {
+            // (sets the lowest six bits: the last entry of the window lo is in)
             mid = lo | (DBF_INDEX_WINDOW - 1);
             if (mid >= hi) {
                 forward = false;
@@ -1838,6 +1945,7 @@ word Index::lower_bound(const char* key, byte len) {
 
 // Binary search for the first key that begins with 'prefix'.
 word Index::find(const char* prefix, bool& exact) {
+    // target: the text looked for, as a key; only len characters are compared, so "Sm" finds Smith
     char target[DBF_KEY_LEN];
     byte len = 0;
     while (prefix[len] && len < DBF_KEY_LEN) {
@@ -1878,6 +1986,7 @@ word Index::position_of(word rec) {
         return n;
     }
     if (rec >= base) return n + (rec - base);      // added: after the indexed ones
+    // (several records can have the same key)
     // its key in the file, then through the entries with that key
     char key[DBF_KEY_LEN];
     original_key(rec, key);
@@ -1892,6 +2001,8 @@ word Index::position_of(word rec) {
 Error Index::update(Table& t, word rec) {
     if (pg) return OK;                  // the file is brought up to date by save()
 
+    // Everything behind the place moves one entry down or up. That is up to 12 KB of memory, but a
+    // 6502 copies some 60 KB a second, so it isn't noticed.
     // take the record out ...
     word pos = position_of(rec);
     if (pos < n) {
@@ -1975,6 +2086,7 @@ Error Index::prepare_save(Table& t) {
     nd = 0;
     if (!pg) return OK;
     if (t.change_overflow) return ERR_FULL;
+    // The notes go behind the window. e: the first one, nd: how many there are, room: how many fit
     IndexEntry* e = entries + DBF_INDEX_WINDOW;
     word room = capacity - DBF_INDEX_WINDOW;
     word off;
@@ -1982,12 +2094,14 @@ Error Index::prepare_save(Table& t) {
     word total = t.record_count();
     word r = t.next_change(0xFFFF);
     for (;;) {
+        // First the changed records of those in the index, then all that were added.
         if (r == 0xFFFF) r = base;                   // then the added ones
         if (r >= total) break;
         const char* src = t.record_source(r);
         if (src) {
             if (nd == room) return ERR_FULL;
             make_key(src + off, klen, e[nd].key);
+            // Changing another field of a record leaves its place in the index as it is.
             bool note = true;
             if (r < base) {
                 char old[DBF_KEY_LEN];
@@ -2005,8 +2119,11 @@ Error Index::prepare_save(Table& t) {
 // changed records are left out, their new ones are merged in.
 Error Index::merge(Table& t, const char* filename) {
     IndexEntry* e = entries + DBF_INDEX_WINDOW;
+    // Two sorted lists are merged by always taking the smaller of the two front entries, which
+    // needs almost no memory: one entry of the file and the notes.
     Idx::sort(e, nd);
     // the changed records (whose old entries are left out), sorted, in the window
+    // (an insertion sort: simple, and good enough for the few hundred there can be)
     word* gone = (word*)entries;
     word ng = 0;
     for (word i = 0; i < nd; i++) {
@@ -2040,6 +2157,8 @@ Error Index::merge(Table& t, const char* filename) {
         n = total;
         base = t.record_count();
         nd = 0;
+    } else {
+        Idx::idx_cmd(t, "S0:", "DBFIX.TMP");
     }
     return result;
 }
@@ -2063,7 +2182,9 @@ Error Index::save(Table& t, const char* filename) {
 Error Index::write_ram(Table& t, const char* filename) {
     if (!Idx::idx_create_index(t, filename, fld, n)) return ERR_FILE;
     serial_write(DBF_LFN_WRITE, (const char*)entries, (int)(n * sizeof(IndexEntry)));
-    return Idx::idx_close(t) ? OK : ERR_FILE;
+    if (Idx::idx_close(t)) return OK;
+    Idx::idx_cmd(t, "S0:", filename);              // half an index would look like a good one
+    return ERR_FILE;
 }
 
 // The index must belong to exactly this state of the table: the number of records and
@@ -2077,6 +2198,7 @@ Error Index::load(Table& t, const char* filename) {
     file.name = filename;
     base = t.record_count();
 
+    // Only the header at first: it tells whether the rest is worth reading.
     if (t.seek_on(file, 0) != OK) return ERR_FILE;
     IndexHeader h;
     t.read_on(file, (char*)&h, sizeof(h));
@@ -2103,6 +2225,8 @@ Error Index::load(Table& t, const char* filename) {
 
 #pragma code(dbf_scode)
 #pragma data(dbf_sdata)
+// (The same helpers as in namespace Idx, compiled once more: dbf_scode and dbf_fcode can be in
+// different overlays, and code in one can't call code in the other.)
 namespace Big {
 #include "idxtools.h"
 }
@@ -2120,10 +2244,12 @@ struct Run {
     IndexEntry* at;          // the first entry not used yet
     IndexEntry* end;         // after the last one in memory; at == end: the file is empty
 };
+// the inputs of the merge going on
 static Run runs_in[DBF_MERGE];
 
 // Get the next part of input i; 'part' entries fit. False on an error of the drive.
 static bool fill_run(byte i, IndexEntry* buf, word part) {
+    // Input 0 uses the index file's channel, the others 6, 7, 8 ...
     byte lfn = i ? DBF_LFN_RUN + i - 1 : DBF_LFN_INDEX;
     word got = serial_read(lfn, (char*)buf, part * sizeof(IndexEntry));
     runs_in[i].at = buf;
@@ -2132,10 +2258,14 @@ static bool fill_run(byte i, IndexEntry* buf, word part) {
     return krnio_pstatus[lfn] == KRNIO_EOF || got == part * sizeof(IndexEntry);
 }
 
+// Close the first k inputs.
 static void close_runs(byte k) {
     while (k--) krnio_close(k ? DBF_LFN_RUN + k - 1 : DBF_LFN_INDEX);
 }
 
+// WHY NOT JUST SORT? 5,000 entries of 12 bytes are 60 KB: more than the C64 has free. This is how
+// mainframes sorted tapes: many small sorted pieces, then merge them. Merging only looks at the
+// front of each piece, so it needs little memory however long the pieces are.
 // Building an index that doesn't fit in memory ("external sort"): sort as many records
 // as fit, write them to a file (a "run"), and go on with the next ones. Then merge the
 // runs, as many at a time as the drive allows (it is asked by trying), until one is left.
@@ -2151,11 +2281,13 @@ Error Index::build_big(Table& t, byte field_idx, const char* filename, char* tmp
     t.ahead_max = t.ahead_n = 0;
 
     // The end of it is for reading several records at once; it is free again for the merging
+    // extra: an eighth of it
     word extra = tmp_size >> 3;
     char* ahead_at = t.ahead_buf;
     t.ahead_buf = tmp + (tmp_size - extra);
     t.ahead_max = extra / t.hdr.record_bytes;
 
+    // buf, cap: the rest, as room for entries to sort; total: records in the table
     IndexEntry* buf = (IndexEntry*)tmp;
     word cap = (word)((tmp_size - extra) / sizeof(IndexEntry));
     word total = base;
@@ -2166,6 +2298,7 @@ Error Index::build_big(Table& t, byte field_idx, const char* filename, char* tmp
 
     // Pass 0: sorted runs of 'cap' records, each in a file (or, if they all fit,
     // straight into the index file)
+    // runs: files made so far; r: the next record; k: entries in memory
     byte runs = 0;
     word r = 0;
     do {
@@ -2185,7 +2318,10 @@ Error Index::build_big(Table& t, byte field_idx, const char* filename, char* tmp
             serial_write(DBF_LFN_WRITE, (const char*)buf, (int)(k * sizeof(IndexEntry)));
             ok = Big::idx_close(t);
         }
-        if (!ok) goto failed;
+        if (!ok) {
+            if (last) Big::idx_cmd(t, "S0:", filename);
+            goto failed;
+        }
         if (last) goto done;
         if (++runs == 100) goto failed;            // (needs over 50000 records)
     } while (r < total);
@@ -2196,8 +2332,12 @@ Error Index::build_big(Table& t, byte field_idx, const char* filename, char* tmp
         byte first = 0, most = DBF_MERGE, pass = 1;      // runs 'first' to 'runs' - 1 are left
         bool final = false;
         while (!final) {
+            // left: files still to be merged; want: how many of them this time. If they don't all
+            // fit in one go, this many leaves a number for which every later round is full.
             byte left = runs - first;
             byte want = left <= most ? left : (left - 2) % (most - 1) + 2;
+            // k: files opened. The drive decides: a 1541 can have fewer open than an SD card, and
+            // there is no way to ask, so 'most' goes down each time it refuses.
             byte k = 0;
             while (k < want) {
                 byte lfn = k ? DBF_LFN_RUN + k - 1 : DBF_LFN_INDEX;
@@ -2229,11 +2369,15 @@ Error Index::build_big(Table& t, byte field_idx, const char* filename, char* tmp
             }
             // Memory: one part for each input, and one for the output
             word part = cap / (k + 1);
+            // out: entries on their way to the output file, on: how many; done: how many were
+            // written
             IndexEntry* out = buf + k * part;
             word on = 0, done = 0;
             bool ok = true;
             for (byte i = 0; i < k; i++) if (!fill_run(i, buf + i * part, part)) ok = false;
             while (ok) {
+                // low: the input with the smallest entry at its front. With 8 inputs that takes up
+                // to 7 comparisons per entry, quick next to getting it from the disk.
                 Run* low = nullptr;
                 for (byte i = 0; i < k; i++) {
                     Run* q = runs_in + i;
@@ -2264,6 +2408,7 @@ Error Index::build_big(Table& t, byte field_idx, const char* filename, char* tmp
 done:
     n = total;
     result = OK;
+// Good or bad, tidy up: no temporary files stay behind, and what was borrowed goes back.
 failed:
     Big::idx_cmd(t, "S0:", "DBFIX*");
     t.ahead_buf = ahead_at;

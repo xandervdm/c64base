@@ -11,6 +11,7 @@ this guide gives you the picture they fit into.
 - [Overlays](#overlays)
 - [What happens when ...](#what-happens-when-)
 - [How to ...](#how-to-)
+- [Techniques you can borrow](#techniques-you-can-borrow)
 - [Traps](#traps)
 - [Words](#words)
 
@@ -236,6 +237,35 @@ Both are in `app.h`: the `COL_` constants, and `APP_VERSION`.
 
 Edit its drawing in `tools/mkfont.py`, then run `./build.sh font`.
 
+## Techniques you can borrow
+
+If you write your own programs for the C64, you may want to look at how one thing is done, and
+leave the rest. The source is under the MIT licence, so take what you need. Most files begin with a
+"reading guide", and `lib/soft80/soft80.h` and `lib/dbf/dbf.h` each have a small complete program to
+start from.
+
+| To learn how to ... | look at |
+|---|---|
+| set up the VIC for a bitmap, and use the RAM under the KERNAL | `init()` in `lib/soft80/soft80.cpp` |
+| draw text quickly on a bitmap | `put_raw()` and `put_pair()` there |
+| turn the C64's keys into ASCII, and make a line editor | `map_key()` and `input()` there |
+| call the KERNAL from C++ | `kernal_getin()` there |
+| use the RAM under the I/O chips | `ioram_get()` in `src/main.cpp` |
+| run a program bigger than the memory | the regions in `src/app.h`, `load_overlay()` in `src/main.cpp` |
+| read and write files several times as fast | `take_bytes()` and `serial_write()` in `lib/dbf/dbf.cpp` |
+| read the directory of a disk | `read_dir()` in `src/ovl_file.cpp` |
+| ask a drive what went wrong | `read_status_on()` in `lib/dbf/dbf.cpp` |
+| change bytes in the middle of a file on a disk | `save_in_place()` there |
+| replace a file without risking the old one | `write_fmt()` in `src/ovl_form.cpp` |
+| read and write dBASE files | `Table::open()` and `write_header()` in `lib/dbf/dbf.cpp` |
+| find something in a sorted list | `lower_bound()` there |
+| sort more than fits in memory | `build_big()` there |
+| compare text with "any characters" in it | `wild()` in `src/ovl_search.cpp` |
+| calculate with money, without floating point | `multiply()` and `div10()` in `src/ovl_cmd.cpp` |
+| write a small command language | `next()`, `expr()` and `execute()` there |
+| draw on a screen without flicker | `compose()` in `src/ovl_form.cpp` |
+| test a C64 program automatically | `tests/run.py` and `tests/e2e/vice.py` |
+
 ## Traps
 
 - `return !pointer;` can be compiled wrongly by this version of Oscar64. Use a `bool`.
@@ -247,11 +277,10 @@ Edit its drawing in `tools/mkfont.py`, then run `./build.sh font`.
 - A static variable without a value in an overlay goes into the resident part: write
   `static byte n = 0;`, not `static byte n;`.
 - Without optimisation (`-O0`) the program doesn't fit.
-
-`CLAUDE.md` has more of these, and what was learned about testing.
-
 - `read_record()` can fail: a bad sector, a drive switched off. Check it before you change or
   copy the record, or blanks will replace the user's data.
+
+`CLAUDE.md` has more of these, and what was learned about testing.
 
 ## Words
 

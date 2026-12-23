@@ -1,6 +1,7 @@
 // New tables, and converting every type of value to every other when fields are changed.
 #include "dbftest.h"
 #include "makedbf.h"
+static void silent(word, word) {}
 Table t;
 static char newrec[300];
 static FieldDesc nf[4];
@@ -24,7 +25,7 @@ static bool conv(char ot, byte ol, byte od, const char* in, char nt, byte nl, by
     if (t.open("A.DBF") != OK) { say("can't open\n"); return false; }
     def(0, "A", nt, nl, nd); from[0] = 0;
     word l = 99;
-    Error e = t.restructure(nf, from, 1, newrec, &l, nullptr);
+    Error e = t.restructure(nf, from, 1, newrec, &l, silent);
     if (e != OK) { say("error "); say_num(e); say("\n"); return false; }
     t.close();
     FakeFile* g = fd_find("A.DBF");
@@ -85,7 +86,7 @@ __noinline static void fields(void) {
     def(0, "HOW", 'L', 1, 0); from[0] = 4; def(1, "NEW", 'C', 3, 0); from[1] = 0xFF;
     def(2, "NAME", 'C', 10, 0); from[2] = 1; def(3, "NEWL", 'L', 1, 0); from[3] = 0xFF;
     word lost;
-    EQ(t.restructure(nf, from, 4, newrec, &lost, nullptr), OK); EQ(lost, 0);
+    EQ(t.restructure(nf, from, 4, newrec, &lost, silent), OK); EQ(lost, 0);
     EQ(t.open("A.DBF"), OK); EQ(t.record_count(), 12); EQ(t.field_count(), 4); EQ(t.hdr.record_bytes, 16);
     EQ(t.hdr.year, 126); EQ(t.hdr.month, 12); EQ(t.hdr.day, 22);
     for (byte i = 0; i < 12; i++) {
@@ -94,11 +95,11 @@ __noinline static void fields(void) {
         EQ(t.rec_buf[1], r[32]); CHECK(!memcmp(t.rec_buf + 2, "   ", 3)); CHECK(!memcmp(t.rec_buf + 5, r + 6, 10)); EQ(t.rec_buf[15], '?');
     }
     SECTION("what restructure refuses");
-    from[0] = 9; EQ(t.restructure(nf, from, 4, newrec, &lost, nullptr), ERR_VALUE); from[0] = 0;
-    EQ(t.restructure(nf, from, 0, newrec, &lost, nullptr), ERR_TOO_BIG);
-    nf[1].length = 0; EQ(t.restructure(nf, from, 4, newrec, &lost, nullptr), ERR_VALUE); nf[1].length = 3;
+    from[0] = 9; EQ(t.restructure(nf, from, 4, newrec, &lost, silent), ERR_VALUE); from[0] = 0;
+    EQ(t.restructure(nf, from, 0, newrec, &lost, silent), ERR_TOO_BIG);
+    nf[1].length = 0; EQ(t.restructure(nf, from, 4, newrec, &lost, silent), ERR_VALUE); nf[1].length = 3;
     static char w[400]; t.attach_work_buffer(w, 400); t.read_record(0); t.write_record();
-    EQ(t.restructure(nf, from, 4, newrec, &lost, nullptr), ERR_RANGE);
+    EQ(t.restructure(nf, from, 4, newrec, &lost, silent), ERR_RANGE);
     CHECK(t.is_open()); t.close(); EQ(fd_open_channels(), 0);
 }
 __noinline static void create(void) {

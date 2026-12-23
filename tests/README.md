@@ -1,6 +1,6 @@
 # The tests
 
-    ./build.sh test                     everything (about 8 minutes)
+    ./build.sh test                     everything (about 10 minutes)
     python3 tests/run.py                the unit tests
     python3 tests/run.py test_index     some of them; -v shows all they print
     python3 tests/e2e/run.py            the finished program in VICE (after a build)
@@ -30,9 +30,13 @@ the source doesn't look as expected any more.
 | `test_faults` | the same with the drive switched off at **every** place where that is possible, full, protected, unreadable: a complete table must always be left |
 | `test_index`, `test_bigindex` | the order of indexes in memory and in a file, against a simple sort |
 | `test_merge` | building big indexes on drives with few channels, stopped and switched off; reading ahead |
-| `test_soft80` | the screen library, dot by dot |
-| `test_edit`, `test_open`, `test_picker`, `test_save`, `test_pack`, `test_menu`, `test_search`, `test_searchorder`, `test_export`, `test_start` | the program, by typing |
-| `test_expr`, `test_cmd`, `test_change`, `test_listfile`, `test_prompt` | the command line |
+| `test_corners`, `test_odd`, `test_plain` | the library at its limits; and saving again after the drive went off in the middle, at every place |
+| `test_serial` | the fast disk routines in assembler, with a serial bus of our own |
+| `test_soft80`, `test_soft80ram` | the screen library, dot by dot, with the font in the program and under the I/O chips |
+| `test_edit`, `test_rare`, `test_open`, `test_picker`, `test_save`, `test_pack`, `test_menu`, `test_search`, `test_searchorder`, `test_searchend`, `test_export`, `test_start` | the program, by typing |
+| `test_overlay` | loading the parts of the program, starting, leaving |
+| `test_bigapp`, `test_bigfile`, `test_growing`, `test_missing`, `test_picklist` | big tables in the program, damaged files, long directories, missing drives |
+| `test_expr`, `test_cmd`, `test_change`, `test_listfile`, `test_longlist`, `test_printer`, `test_prompt` | the command line |
 | `test_structure`, `test_formread`, `test_designer` | new tables, `.FMT` files, the form designer |
 | `test_randomkeys`, `test_randomform` | keys at random. Before every key the screen is compared with one drawn completely, and the index with the table. A different `seed` in the source tries other keys |
 
@@ -61,6 +65,21 @@ place" something, split the test, or give it less room for files with a line lik
 then checks the files with Python: on a `.d64`, a `.d81`, a host folder and an emulated 1541,
 with 3,000 records, a bad sector and a full disk. It uses its own VICE settings. Without VICE
 it says so and does nothing.
+
+## Coverage: is every line tested?
+
+    OSCAR64=/path/to/patched/oscar64 python3 tests/coverage.py -l
+
+tells which lines of the program no unit test runs. It needs an Oscar64 that writes down what its
+emulator executes: apply `oscar64-coverage.patch` to a copy of its source (`patch -p1 <
+oscar64-coverage.patch`) and build that. It takes about 9 minutes, as everything is measured three
+times (the reasons are in the file).
+
+The unit tests run every line, except the endless loop that follows when `CBFONT` is missing. Up to
+three lines can still be listed, whose code the optimiser has merged with identical lines elsewhere:
+breaking those on purpose makes a test fail.
+
+That a line is run doesn't mean that its result is checked. For that there is:
 
 ## Testing the tests
 

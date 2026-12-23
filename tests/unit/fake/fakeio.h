@@ -1,6 +1,6 @@
 // fakeio.h - stands in for Oscar64's file library in the unit tests (tests/run.py makes
-// the sources include it). The same functions, called fk_... instead of krnio_..., but the "drives" are in memory: see
-// fakedrive.cpp. Tests control them with the fd_... functions.
+// the sources include it). The same functions, called fk_... instead of krnio_..., but the "drives"
+// are in memory: see fakedrive.cpp. Tests control them with the fd_... functions.
 
 #ifndef C64_KERNALIO_H
 #define C64_KERNALIO_H
@@ -58,6 +58,14 @@ extern char     fd_max_open;     // most channels that were open at a time
 extern unsigned fd_hangs;
 // So many files can be open at the same time, besides the command channel
 extern char fd_channels;
+// A printer (device 4), and what it printed
+extern bool fd_printer;
+#ifndef FD_PAPER
+#define FD_PAPER 10
+#endif
+extern char fd_paper[FD_PAPER];
+extern unsigned fd_paper_n;
+extern char fd_more_files;       // so many more FILE00.DBF ... in the directory
 #define HANGS fd_hangs
 
 #pragma compile("fakedrive.cpp")

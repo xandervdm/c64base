@@ -2,6 +2,7 @@
 // The form designer, with keys at random. To be fast it only draws again what changed; before
 // every key the screen is compared with one that is drawn completely. And whatever comes
 // out must be the same after saving and loading.
+#define MAIN_END 0xd800                      // (no search results here)
 #define ROUND_TRIP
 #include "formtest.h"
 #define line design_line

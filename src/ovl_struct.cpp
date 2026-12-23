@@ -1,6 +1,5 @@
 // ovl_struct.cpp - overlay CBSTRUCT: design a new table, or change the fields
 // of the open one (dBASE CREATE / MODIFY STRUCTURE).
-
 //
 // Both use the same list editor, design(). It works on a copy: dfield[] is the new list
 // of fields, and dfrom[] says for each one which field of the old table it was made
@@ -9,6 +8,8 @@
 //
 // This overlay writes the file but doesn't open it: opening is in CBFILE. It leaves the
 // name in pend_name, and the main loop does the rest.
+// READING GUIDE. design() is the list, edit_row() the questions for one field. Both are examples of
+// a "state machine" without the name: a loop that knows which step it is at, and does the next one.
 #include "app.h"
 #include <string.h>
 #include <stdlib.h>
@@ -23,6 +24,7 @@ __export const char ovl3_stamp[] = BUILD_STAMP;
 
 static const byte MAX_DESIGN = SPEC_FIELDS;  // the form shows this many fields
 static const byte LIST_ROW   = ROW_TOP + 2;   // first field row
+// screen columns of the list
 static const byte COL_NUM = 3, COL_NAME = 8, COL_TYPE = 21, COL_WIDTH = 34, COL_DEC = 41, COL_FROM = 47;
 
 // Working buffers in the top of the overlay slot, above this overlay's code
@@ -31,6 +33,8 @@ static const byte COL_NUM = 3, COL_NAME = 8, COL_TYPE = 21, COL_WIDTH = 34, COL_
 static Dbf::FieldDesc* const dfield = (Dbf::FieldDesc*)STRUCT_BUFFERS;
 static byte* const dfrom  = (byte*)(STRUCT_BUFFERS + MAX_DESIGN * 32);   // 0xFF = new field
 static char* const newrec = (char*)(OVL_END - DBF_MAX_RECORD);           // for restructure()
+// The design: fields in the list, and whether anything was changed. (They have values so that they
+// are in the overlay: without one they would take resident memory.)
 static byte  dcount = 0;
 static bool  dchanged = false;
 static bool  dmodify = false;                  // changing the open table (else: new table)
@@ -51,6 +55,7 @@ static const char* type_name(char t) {
 // table the right side shows what the field was before.
 static void draw_row(byte i, byte sel) {
     byte row = LIST_ROW + i;
+    // on: this is the row with the highlight
     bool on = i == sel;
     C::set_attr(2, row, 76, on ? COL_SEL_FG : COL_FG, on ? COL_SEL_BG : COL_BG);
     C::fill_at(2, row, 76, ' ');
@@ -75,6 +80,7 @@ static void draw_row(byte i, byte sel) {
         if (dfrom[i] == 0xFF) {
             C::print_at(COL_FROM, row, "new");
         } else {
+            // o: the field it was made from. What differs is shown as "was ..."
             const Dbf::FieldDesc& o = table.field(dfrom[i]);
             if (strcmp(o.name, f.name)) {
                 strcpy(buf, "was ");
@@ -161,6 +167,7 @@ static void remove_at(byte i) {
 // The field is only stored at the end.
 static bool edit_row(byte i, bool adding) {
     byte row = LIST_ROW + i;
+    // f: a copy to work on, so cancelling just means not storing it
     Dbf::FieldDesc f;
     if (!adding) {
         f = dfield[i];
@@ -169,6 +176,7 @@ static bool edit_row(byte i, bool adding) {
         f.type = 'C';
         f.length = 10;
     }
+    // text: what is typed in the step; k: the key that ended the typing
     char text[12];
     byte step = 0;
     C::print_field(COL_NAME, row, "", 30);
@@ -184,6 +192,7 @@ static bool edit_row(byte i, bool adding) {
             memset(f.name, 0, sizeof(f.name));
             strcpy(f.name, text);
             C::print_field(COL_NAME, row, f.name, 12);
+            // (t: the same name with a type that is always valid, so only the name is checked)
             // valid characters, and no other field of that name
             Dbf::FieldDesc t = f;
             t.type = 'L'; t.length = 1; t.decimals = 0;
@@ -209,10 +218,12 @@ static bool edit_row(byte i, bool adding) {
             text[0] = 0;
             k = cell(COL_TYPE, row, 2, text, 1);
             if (k == KEY_STOP) return false;
+            // (& 0xDF makes a capital letter)
             char t = text[0] ? text[0] & 0xDF : f.type;
             if (t == 'M' && dfrom[i] != 0xFF && table.field(dfrom[i]).type == 'M') {
                 f.type = 'M'; f.length = 10; f.decimals = 0;
             } else if (t == 'C' || t == 'N' || t == 'D' || t == 'L') {
+                // A sensible width for the new type, unless the old one can stay
                 if (t != f.type) {
                     if (t == 'D') f.length = 8;
                     else if (t == 'L') f.length = 1;
@@ -243,6 +254,7 @@ static bool edit_row(byte i, bool adding) {
             k = cell(COL_WIDTH, row, 4, text, 3);
             if (k == KEY_STOP) return false;
             int w = text[0] ? to_word(text) : f.length;
+            // w: the new width
             int most = f.type == 'C' ? 254 : 19;
             if (w < 1 || w > most) {
                 message(f.type == 'C' ? "The width must be 1-254" : "The width must be 1-19", COL_ERR);
@@ -283,6 +295,7 @@ static bool design(const char* title) {
     for (;;) {
         byte k = C::get_key();
         byte old = sel;
+        // last: the lowest row the highlight can be on, the empty one if there is one
         byte last = dcount < MAX_DESIGN ? dcount : MAX_DESIGN - 1;
         if (k == KEY_DOWN && sel < last) sel++;
         else if (k == KEY_UP && sel > 0) sel--;
@@ -365,6 +378,7 @@ static bool ask_name(const char* prompt) {
         message("");
         return false;
     }
+    // in: what was typed; nm: the name in it, after "9:"
     char* nm = in;
     pend_dev = dbf_device;
     char* colon = strchr(in, ':');
@@ -458,6 +472,7 @@ bool design_modify() {
         strcpy(pend_name, dbf_name);
         pend_dev = dbf_device;
 
+        // lost: values that were cut or cleared
         word lost = 0;
         Dbf::Error e = table.restructure(dfield, dfrom, dcount, newrec, &lost, progress);
         help_bar();
@@ -506,6 +521,7 @@ void big_index() {
         return;
     }
     stopped = 0;
+    // (The whole pool is lent for sorting: the more fits, the fewer pieces there are to merge.)
     have_index = index.build_big(table, first_field, idx_name, pool, POOL_BYTES, index_progress) == Dbf::OK;
     use_index = have_index;
     clear_search();

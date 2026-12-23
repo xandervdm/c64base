@@ -3,6 +3,8 @@
 // memory.
 
 // F1: jump to a value in the index field.
+// (The file that includes this defines FIND_NAME first, so there are two functions with the same
+// code and different names, one in each overlay. That costs 500 bytes on the disk, but no time.)
 void FIND_NAME() {
     if (!total()) return;
     if (!use_index) {
@@ -15,6 +17,7 @@ void FIND_NAME() {
     strcat(buf, table.field(index.field()).name);
     strcat(buf, ":");
     C::print_at(1, ROW_MSG, buf);
+    // x: where the typing starts; an even column, because two columns share their colours
     byte x = (byte)strlen(buf) + 2;
     if (x & 1) x++;
     C::set_attr(x, ROW_MSG, 24, COL_FIELD_FG, COL_FIELD_BG);
@@ -28,6 +31,7 @@ void FIND_NAME() {
     }
     // Text: by its first characters (a date too, by its year). Other values
     // are put into the record buffer, to look for what the field would hold.
+    // exact: there is such a value; p: its position, or where it would be
     bool exact = false;
     word p = 0;
     char type = table.field(index.field()).type;
