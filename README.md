@@ -42,7 +42,7 @@ data/big.dbf             test table: 5,000 invented people (too big for a .d64; 
                          build/c64base.d81)
 MANUAL.md                for users; docs/C64-BASE-Manual.pdf is made from it (tools/mkmanual.py)
 docs/ARCHITECTURE.md     how the program works: read this first if you want to change it
-LICENSE, THIRD-PARTY.md  licences (licenses/ has the GPL text)
+LICENSE, THIRD-PARTY.md  licences
 build/c64base.d64        disk with the program, its overlays and the sample tables
 build/c64base.d81        the same with data/big.dbf; both are in the release
 ```
@@ -562,5 +562,5 @@ Xander
 The source, including the soft80 and dbf libraries, is under the
 [MIT license](LICENSE). The font's letters, digits and punctuation come from
 cc65's "soft80" charset (Groepaz/Hitmen, zlib license). The ready-to-run `.prg`,
-`.d64`, `.d81` and `.zip` files contain parts of the Oscar64 runtime library and are
-distributed under the GNU GPL version 3. See [THIRD-PARTY.md](THIRD-PARTY.md).
+`.d64`, `.d81` and `.zip` files contain parts of the Oscar64 runtime library, which
+its author allows without any requirements. See [THIRD-PARTY.md](THIRD-PARTY.md).
