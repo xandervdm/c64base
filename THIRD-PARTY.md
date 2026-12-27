@@ -26,13 +26,12 @@ another layout, and the other glyphs were added: this is an altered version.
 >    be misrepresented as being the original software.
 > 3. This notice may not be removed or altered from any source distribution.
 
-## Ready-to-run files: Oscar64 (GNU GPL version 3)
+## Ready-to-run files: Oscar64
 
 The program files (`.prg`, and the `.d64`, `.d81` and `.zip` made from them) are built
 with [Oscar64](https://github.com/drmortalwombat/oscar64), which copies parts of
-its runtime library into them. Oscar64 is under the GNU GPL version 3 and we
-know of no exception for that library, so the ready-to-run files are distributed
-under the GPL version 3 (`licenses/GPL-3.0.txt`). Their complete source is this
-project, at the version shown on the start screen, plus Oscar64 itself.
+its runtime library into them. Oscar64 itself is under the GNU GPL version 3, but its
+author allows distributing programs made with it, including these libraries, without
+any requirements: https://github.com/drmortalwombat/oscar64/issues/399
 
-This doesn't change the MIT license of the source code.
+So the ready-to-run files are under the MIT license too, like the source.

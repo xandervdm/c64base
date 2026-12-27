@@ -62,13 +62,17 @@ two addresses in `tools/checkcalls.py`.
   one they go to the resident bss.
 - An initialised global in the resident part placed after large bss objects
   makes the .prg bigger: leave zero ones uninitialised.
+- `./build.sh` packs the program for the disks (`tools/squeeze.py`, `build/packed`): it unpacks itself. F5 uses the normal one.
+  Only c64base.prg is packed, not the overlays.
+- The fast parts of `lib/soft80/soft80.cpp` (`put_raw`, `put_pairs`) are assembler, the same as in C64 Ketch. A bug found in one: look in the other.
+  `lib/dbf` differs much between the two.
 - RAM under I/O is reached with `ioram_get`/`ioram_put` only.
 - Logical file numbers / secondary addresses on the table's drive: 2 table,
   3 index, 4 write or block access, 5 config and overlays, 6 .FMT and exports, 6-12 index merging,
   15 commands. The secondary address must be unique per drive too. A 1541 has
   only three data channels: `index.release()` / `table.park()` free them.
 
-## Oscar64 pitfalls (git version, commit 4a19987)
+## Oscar64 pitfalls (git version, commit 4a19987; all tests also pass with f7bd3d5)
 
 - `return !ptr;` can compile to a test of a stale register: use bool flags
   (see `failed` in `ovl_cmd.cpp`).
@@ -188,8 +192,8 @@ keep their own names: the library is meant for other programs too.
 
 ## Licences
 
-Source MIT, font glyphs zlib (cc65), ready-to-run files GPL 3 because of Oscar64's
-runtime (`THIRD-PARTY.md`). Don't add code under other terms.
+Source MIT, font glyphs zlib (cc65), ready-to-run files MIT too: the author of Oscar64
+allows its runtime in them (`THIRD-PARTY.md`). Don't add code under other terms.
 
 ## Working with the author
 
