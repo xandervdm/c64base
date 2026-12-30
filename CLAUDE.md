@@ -6,8 +6,8 @@ C++ for the Oscar64 compiler. It reads and writes standard `.DBF` files, dBASE
 developer manual; this file is what you need to know before changing code.
 
 Aims: run on anything (1541, 1571, 1581, SD2IEC, Pi1541, Ultimate, emulators);
-keep `lib/soft80` and `lib/dbf` reusable in other programs; v1 will be free and
-open source on GitHub.
+keep `lib/soft80` and `lib/dbf` reusable in other programs. Free and open source:
+https://github.com/xandervdm/c64base (0.9 is the first public version).
 
 ## Before you finish any change
 
@@ -208,5 +208,5 @@ allows its runtime in them (`THIRD-PARTY.md`). Don't add code under other terms.
 
 Keeping the chosen index field after Modify structure; reports and labels; REU support (index and overlays in
 expansion RAM); read-only lookups into a second table (`CUSTOMER->NAME`); colours
-and several pages on forms; the GitHub release; ports to the Atari
+and several pages on forms; ports to the Atari
 800XL and Amiga, after splitting off a platform layer.

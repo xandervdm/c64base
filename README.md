@@ -28,6 +28,7 @@ tools/mkfont.py          generates lib/soft80/soft80_font.h (glyphs as ASCII art
 tools/mksample.py        generates the sample tables in data/
 tools/mkbig.py           generates a big test table (default 5,000 records)
 tools/checkcalls.py      after a build: finds resident code calling into an overlay
+tools/squeeze.py         packs the program for the disks: it unpacks itself at the start
 tools/memory.py          after a build: bytes left in the resident part and each overlay
 tools/chkidx.py          checks a .64X index against its table
 tests/                   automatic tests: ./build.sh test (tests/README.md)
@@ -42,6 +43,7 @@ data/big.dbf             test table: 5,000 invented people (too big for a .d64; 
                          build/c64base.d81)
 MANUAL.md                for users; docs/C64-BASE-Manual.pdf is made from it (tools/mkmanual.py)
 docs/ARCHITECTURE.md     how the program works: read this first if you want to change it
+CHANGELOG.md             what changed in each version
 LICENSE, THIRD-PARTY.md  licences
 build/c64base.d64        disk with the program, its overlays and the sample tables
 build/c64base.d81        the same with data/big.dbf; both are in the release
@@ -523,7 +525,7 @@ and rebuilt. Big and small tables use the same format.
 - Saving in place is tested in VICE (drive emulation and virtual drives, d64/d81);
   not yet on real drives, Pi1541 or SD2IEC with a mounted disk image.
 - Memory: the resident program has only a few bytes left (functions' local
-  variables live there too), `CBFILE` 0.1 KB and `CBCMD` 0.4 KB; `CBSTRUCT` has
+  variables live there too), `CBFILE` 0.15 KB and `CBCMD` 0.4 KB; `CBSTRUCT` has
   4.5 KB, `CBFORM` 6 KB and `CBSEARCH` 7 KB (`tools/memory.py`
   shows it after a build). New features should go into overlays and keep their
   locals small.

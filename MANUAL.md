@@ -222,7 +222,7 @@ The program takes care that a full disk or an error can't destroy your table:
 
 **So keep big tables on a disk or in a disk image**, preferably a `.d81`, and not as a loose file on
 an SD card or in a folder of an emulator. With 5,000 records in VICE, saving one changed record
-takes 1 to 11 seconds on a `.d81`, and half a minute in a folder. A real drive is slower.
+takes up to 11 seconds on a `.d81`, and half a minute in a folder. A real drive is slower.
 
 The message tells you which way it was done: "changes written in place" is the quick one.
 
@@ -576,7 +576,7 @@ fields or to save it to another drive, because the unreadable records would be l
 table stays as it is. Try the disk again, perhaps in another drive. To rescue what can be read,
 export it with F8, X: the file then has all records up to the damaged place.
 
-**A file DBFSAVE.TMP is on the disk. Saving was interrupted. If your table is there, delete the
+**A file DBFSAVE.TMP is on the disk.** Saving was interrupted. If your table is there, delete the
 file. If your table is missing, this is it: rename the file.
 
 **The order is wrong, or Find misses records.** The table was perhaps changed by another program.
@@ -629,4 +629,6 @@ Not possible in this version: memo fields, printed reports and labels, and linki
 
 C64 BASE is free software: see the files `LICENSE` and `THIRD-PARTY.md`.
 
-Made by Xander with the help of Claude (Anthropic).
+C64 BASE is Xander's idea: he decided what it should do and how it should work, and tried it out at every step.
+Most of the code and documentation, this manual too, was written by Claude, Anthropic's AI model, working to his
+direction.

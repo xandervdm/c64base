@@ -102,7 +102,7 @@ says how.
     $D000-$DFFF   4 KB    below the I/O chips: search result, form, font
     $E000-$FF3F   8 KB    the picture, below the KERNAL
 
-**It is full.** The resident part has some 40 bytes left and `CBFILE` 450. After
+**It is full.** The resident part has some 40 bytes left and `CBFILE` some 150. After
 every build, `python3 tools/memory.py` shows what is left. Two consequences you will see
 all over the source:
 
