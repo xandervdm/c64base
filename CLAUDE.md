@@ -167,7 +167,8 @@ can name it after another overlay's function at that address.
 ## Version
 
 `APP_VERSION` in `src/app.h`, shown on the start screen and at the dot prompt
-with the build date.
+with the build date. Not in the title bar: 0.10.1 would not fit there. Also in `MANUAL.md` (twice)
+and `README.md`.
 
 `./build.sh release` packs `build/c64base-VERSION.zip`: a `.d64`, a `.d81` (with `big.dbf`), files for an SD
 card, manual and licences. It uses fresh sample tables, never the ones in `data/`,

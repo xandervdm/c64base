@@ -137,7 +137,7 @@
 #define BUILD_STAMP "C64BASE " __DATE__ " " __TIME__
 
 // Shown on the start screen and at the dot prompt
-#define APP_VERSION "0.9"
+#define APP_VERSION "0.9.1"
 
 using namespace Soft80;
 // C::print_at(...) is shorter to write than Console::print_at(...).

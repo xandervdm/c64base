@@ -6,7 +6,14 @@ LibreOffice, Excel, Python (`dbfread`) and so on. Written in C++ for Oscar64.
 
 **To use it**, read the [manual](MANUAL.md). **To change it**, begin with
 [how it works](docs/ARCHITECTURE.md). **To learn from it** for your own C64 programs, see the
-[techniques you can borrow](docs/ARCHITECTURE.md#techniques-you-can-borrow). This file has all the details. Version 0.9: tested in VICE, not yet on real hardware.
+[techniques you can borrow](docs/ARCHITECTURE.md#techniques-you-can-borrow). This file has all the details. Version 0.9.1: tested in VICE, not yet on real hardware.
+**Do you have a real C64?** [docs/REALC64.md](docs/REALC64.md) tells what is worth a try.
+
+![A customer on its form](docs/images/form.png)
+
+![The same table as a list](docs/images/list.png)
+
+![The command line](docs/images/command-line.png)
 
 ```
 build.sh                 command line build (VS64 builds the same on save)
@@ -42,6 +49,7 @@ data/games.dbf           sample table: 64 well-known C64 games
 data/big.dbf             test table: 5,000 invented people (too big for a .d64; it is on
                          build/c64base.d81)
 MANUAL.md                for users; docs/C64-BASE-Manual.pdf is made from it (tools/mkmanual.py)
+docs/REALC64.md          a checklist for who tries it on a real C64
 docs/ARCHITECTURE.md     how the program works: read this first if you want to change it
 CHANGELOG.md             what changed in each version
 LICENSE, THIRD-PARTY.md  licences
@@ -551,7 +559,7 @@ documentation was written by Claude, Anthropic's AI model, working to my directi
 
 You don't have to take its quality on trust. The source is all here, with comments, and
 `./build.sh test` runs over 140,000 checks, then uses the finished program in VICE. So far
-it has only been tested in VICE, not on real hardware. If something doesn't work, please
+it has only been tested in VICE, not on real hardware: [docs/REALC64.md](docs/REALC64.md) is a checklist for who has one. If something doesn't work, please
 open an issue.
 
 It builds on the work of others: the [Oscar64](https://github.com/drmortalwombat/oscar64)

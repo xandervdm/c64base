@@ -1,5 +1,13 @@
 # Changes
 
+## 0.9.1 - December 2026
+
+Better documents. The program works as in 0.9, and your tables and forms can stay as they are.
+
+- `docs/REALC64.md`, also in the zip: a checklist for who tries C64 BASE on a real C64
+- The manual and the README: mistakes corrected, and pictures in the README
+- The version is no longer in the top line, where a longer one has no room. It is on the start screen and the command line
+
 ## 0.9 - December 2026
 
 The first public version. It is called 0.9 because it has not run on a real C64 yet.

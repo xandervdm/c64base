@@ -47,7 +47,7 @@ __noinline static void loading(void) {
 }
 __noinline static void starting(void) {
     SECTION("the start of main()"); fd_reset(); ovl_there = 1 << OVL_FONT | 1 << OVL_FILE;
-    strcpy(spec[3], "x"); *(volatile char*)0xBA = 9; can_open = false; app_main(); EQ(ovl_device, 9); EQ(spec[3][0], 0); CHECK(on_screen("C64 BASE " APP_VERSION)); CHECK(!browse_mode);
+    strcpy(spec[3], "x"); *(volatile char*)0xBA = 9; can_open = false; app_main(); EQ(ovl_device, 9); EQ(spec[3][0], 0); CHECK(on_screen("C64 BASE")); CHECK(!browse_mode);
     *(volatile char*)0xBA = 1; can_open = true; app_main(); EQ(ovl_device, 8); CHECK(on_screen("F8-Menu"));
 }
 // Leaving: the program jumps to the C64's reset routine, whose address is at $FFFC

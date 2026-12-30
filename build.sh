@@ -83,6 +83,7 @@ with zipfile.ZipFile('build/c64base-%s.zip' % v, 'w', zipfile.ZIP_DEFLATED) as z
     for d in ('LICENSE', 'THIRD-PARTY.md'):
         z.write(d, top + d)
     z.write('docs/C64-BASE-Manual.pdf', top + 'C64-BASE-Manual.pdf')
+    z.write('docs/REALC64.md', top + 'REALC64.md')
 print('built build/c64base-%s.zip' % v)
 PY
 fi

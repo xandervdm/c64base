@@ -1,6 +1,6 @@
 # C64 BASE user manual
 
-*Version 0.9*
+*Version 0.9.1*
 
 ![The start screen](docs/images/start.png)
 
@@ -9,7 +9,7 @@ addresses, a collection, a club's members, stock, or anything else that fits in 
 table. It stores tables in the standard dBASE III format (`.DBF`), so you can open them
 on a PC in LibreOffice, Excel and many other programs, and take them back to the C64.
 
-> **Version 0.9 is a test version.** It has been tested in the VICE emulator, but not yet
+> **Version 0.9.1 is a test version.** It has been tested in the VICE emulator, but not yet
 > on a real C64 or with a real disk drive. Work on copies of tables you care about.
 
 **Contents**
@@ -37,6 +37,8 @@ on a PC in LibreOffice, Excel and many other programs, and take them back to the
 
 A C64 or an emulator, and a drive: a 1541, 1571 or 1581, a Pi1541, or an SD2IEC. The drive
 number can be 8 to 11.
+
+Do you have a real C64? `REALC64.md`, in the zip and in the folder `docs`, tells what is worth a try.
 
 ### From a disk or a disk image
 
@@ -89,7 +91,7 @@ The first start opens the sample table with 40 customers.
 
 | | |
 |---|---|
-| `C64 BASE 0.9` | the program and its version |
+| `C64 BASE` | the program. Its version is on the start screen, and on the command line (chapter 11) |
 | `customer.dbf` | the table. A `*` after the name: there are changes you haven't saved |
 | `Rec 35/40` | this is record number 35 of 40 |
 | `Sort LASTNAME` | the records are sorted by this field; `natural`: by record number |

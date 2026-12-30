@@ -397,7 +397,7 @@ void title_bar() {
     // t: a scratch place for the pieces, in the part of buf that the line doesn't use
     char* t = buf + 100;
 
-    bar_text(0, "C64 BASE " APP_VERSION, 12);
+    bar_text(0, "C64 BASE", 12);                 // (without the version: 0.10.1 would not fit)
     t[0] = 0;
     if (dbf_device != DEVICE) {
         utoa(dbf_device, t, 10);
